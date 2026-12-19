@@ -105,11 +105,11 @@ runs:
         set -euo pipefail
         uv python install "${INPUT_PYTHON_VERSION}"
         if [ -n "${INPUT_VERSION}" ]; then
-          uv tool install --python "${INPUT_PYTHON_VERSION}" "mcp-audit${INPUT_VERSION}"
+          uv tool install --python "${INPUT_PYTHON_VERSION}" "mcp-server-scanner${INPUT_VERSION}"
         elif [ -f "${ACTION_PATH}/pyproject.toml" ]; then
-          uv tool install --python "${INPUT_PYTHON_VERSION}" --from "${ACTION_PATH}" mcp-audit
+          uv tool install --python "${INPUT_PYTHON_VERSION}" --from "${ACTION_PATH}" mcp-server-scanner
         else
-          uv tool install --python "${INPUT_PYTHON_VERSION}" mcp-audit
+          uv tool install --python "${INPUT_PYTHON_VERSION}" mcp-server-scanner
         fi
 
     - name: Run mcp-audit

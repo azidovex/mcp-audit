@@ -1,6 +1,6 @@
 # CI & GitHub Action
 
-`mcp-audit` ships with a first-party composite GitHub Action (`azidovex/mcp-audit`) that installs `mcp-audit` via `uv`, runs scans/diffs/config audits, uploads **SARIF 2.1.0** alerts to GitHub Code Scanning, posts Markdown summary comments on pull requests, and enforces deterministic exit codes.
+`mcp-audit` ships with a first-party composite GitHub Action (`azidovex/mcp-audit`) that installs `mcp-server-scanner` (providing the `mcp-audit` CLI) via `uv`, runs scans/diffs/config audits, uploads **SARIF 2.1.0** alerts to GitHub Code Scanning, posts Markdown summary comments on pull requests, and enforces deterministic exit codes.
 
 ## Quick Start Workflow
 
@@ -84,7 +84,7 @@ Check committed `.cursor/mcp.json` or `mcp.json` files for hardcoded secrets, un
 | `allow-private-ips` | `"false"` | Allow HTTP connections to private/loopback IP addresses (`"true"`/`"false"`). |
 | `comment-pr` | `"false"` | Post or update a pull request comment with a Markdown findings table (`"true"`/`"false"`). |
 | `python-version` | `"3.12"` | Python version to install via `uv`. |
-| `mcp-audit-version` | `""` | Optional version specifier (e.g. `==0.1.0`). |
+| `mcp-audit-version` | `""` | Optional `mcp-server-scanner` PyPI version specifier (e.g. `==0.1.0`). |
 
 ## Action Outputs
 

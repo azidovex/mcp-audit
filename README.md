@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/azidovex/mcp-audit/actions/workflows/ci.yml"><img src="https://github.com/azidovex/mcp-audit/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <a href="https://azidovex.github.io/mcp-audit/benchmarks/"><img src="https://img.shields.io/badge/coverage-90%25-brightgreen" alt="Coverage 90%" /></a>
-    <a href="https://pypi.org/project/mcp-audit/"><img src="https://img.shields.io/pypi/v/mcp-audit" alt="PyPI" /></a>
+    <a href="https://pypi.org/project/mcp-server-scanner/"><img src="https://img.shields.io/pypi/v/mcp-server-scanner" alt="PyPI" /></a>
     <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License" /></a>
     <a href="https://github.com/azidovex/mcp-audit"><img src="https://img.shields.io/github/stars/azidovex/mcp-audit?style=social" alt="GitHub Stars" /></a>
@@ -53,11 +53,14 @@ Model Context Protocol (MCP) servers give AI agents direct access to filesystems
 ### Install & Scan Your MCP Server (Python 3.11+)
 
 ```bash
-uv tool install mcp-audit   # or: pip install mcp-audit
+uv tool install mcp-server-scanner   # or: pip install mcp-server-scanner
+# Or run without installing: uvx mcp-server-scanner scan "python3 -m my_mcp_server"
 
 # Scan your stdio or remote HTTP/SSE MCP server
 mcp-audit scan "python3 -m my_mcp_server"
 ```
+
+> **Note:** The PyPI package `mcp-server-scanner` installs both the `mcp-audit` and `mcp-server-scanner` CLI commands.
 
 ### Or Try the Bundled Demo Targets (Zero Setup)
 

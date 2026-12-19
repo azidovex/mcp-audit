@@ -4,24 +4,26 @@
 
 ## Installation
 
+`mcp-audit` is published on PyPI as **`mcp-server-scanner`**, which installs both the `mcp-audit` and `mcp-server-scanner` CLI commands.
+
 === "uv (Recommended)"
 
     Install globally as an isolated CLI tool with [`uv`](https://docs.astral.sh/uv/):
 
     ```bash
-    uv tool install mcp-audit
+    uv tool install mcp-server-scanner
     ```
 
     Or run directly without installing:
 
     ```bash
-    uvx mcp-audit --version
+    uvx mcp-server-scanner --version
     ```
 
 === "pip"
 
     ```bash
-    pip install mcp-audit
+    pip install mcp-server-scanner
     ```
 
 === "From Source"

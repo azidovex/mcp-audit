@@ -18,6 +18,8 @@ MCP servers expose powerful tools, resources, and prompts directly to AI agents.
 
 ## Quick Example
 
+Install from PyPI (`uv tool install mcp-server-scanner` or `pip install mcp-server-scanner`, which provides both `mcp-audit` and `mcp-server-scanner` CLI commands) or run via `uvx mcp-server-scanner`:
+
 ```bash
 # Scan a live stdio MCP server
 mcp-audit scan "python3 examples/safe_server.py"

@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Initial release of `mcp-audit`: security scanner, fuzzer, and CI test runner for Model Context Protocol (MCP) servers.
+- Initial release of `mcp-audit` (PyPI distribution: `mcp-server-scanner`, providing both `mcp-audit` and `mcp-server-scanner` CLI commands): security scanner, fuzzer, and CI test runner for Model Context Protocol (MCP) servers.
 - Static configuration auditing for IDE MCP client configurations (hardcoded secrets, unpinned packages, insecure HTTP endpoints, dangerous CLI flags).
 - Live MCP server inspection, tool-poisoning / prompt-injection detection, and schema fuzzing.
 - Rich terminal, JSON, and SARIF output formats with configurable exit codes for CI pipelines.

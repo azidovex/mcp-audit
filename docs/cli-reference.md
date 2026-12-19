@@ -1,6 +1,6 @@
 # CLI Reference
 
-Run `mcp-audit --help` or `mcp-audit <command> --help` for built-in usage documentation.
+Run `mcp-audit --help` or `mcp-audit <command> --help` for built-in usage documentation. Installing the `mcp-server-scanner` PyPI package provides both the `mcp-audit` and `mcp-server-scanner` CLI entry points identically (so `uvx mcp-server-scanner ...` works out of the box).
 
 ## Global Options
 

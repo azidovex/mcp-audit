@@ -911,7 +911,7 @@ wheels = [
 ]
 
 [[package]]
-name = "mcp-audit"
+name = "mcp-server-scanner"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

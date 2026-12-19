@@ -3,7 +3,7 @@ requires = ["hatchling>=1.25.0"]
 build-backend = "hatchling.build"
 
 [project]
-name = "mcp-audit"
+name = "mcp-server-scanner"
 version = "0.1.0"
 description = "Security scanner, fuzzer, and CI test runner for MCP servers."
 readme = "README.md"
@@ -62,6 +62,7 @@ Changelog = "https://github.com/azidovex/mcp-audit/blob/main/CHANGELOG.md"
 
 [project.scripts]
 mcp-audit = "mcp_audit.cli:app"
+mcp-server-scanner = "mcp_audit.cli:app"
 
 [dependency-groups]
 dev = [
