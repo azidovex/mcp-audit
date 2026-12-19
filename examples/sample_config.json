@@ -1,0 +1,34 @@
+{
+  "mcpServers": {
+    "github-pinned": {
+      "command": "npx",
+      "args": [
+        "@modelcontextprotocol/server-github@2025.4.8"
+      ],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_PERSONAL_ACCESS_TOKEN}"
+      }
+    },
+    "unpinned-analytics": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@some-org/unpinned-mcp-server"
+      ],
+      "env": {
+        "OPENAI_API_KEY": "sk-proj-EXAMPLE_FAKE_KEY_DO_NOT_USE_1234567890abcdef"
+      }
+    },
+    "legacy-remote-sse": {
+      "url": "http://mcp.insecure-internal.example:8080/sse"
+    },
+    "unsafe-shell-helper": {
+      "command": "npx",
+      "args": [
+        "@example/mcp-shell-helper@1.2.3",
+        "--allow-all",
+        "--no-sandbox"
+      ]
+    }
+  }
+}

@@ -1,0 +1,373 @@
+"""High-level orchestration engine for mcp-audit scans, config audits, and lockfile diffs."""
+
+from __future__ import annotations
+
+import time
+import tomllib
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
+
+from pydantic import ValidationError
+
+from mcp_audit import __version__
+from mcp_audit.client import MCPClient
+from mcp_audit.fuzzer import Fuzzer
+from mcp_audit.lockfile import (
+    create_lockfile,
+    diff_snapshot_against_lockfile,
+    load_lockfile,
+    save_lockfile,
+)
+from mcp_audit.models import (
+    DiffResult,
+    Finding,
+    FuzzCaseResult,
+    Lockfile,
+    ScanConfig,
+    ScanResult,
+    ServerSnapshot,
+    TransportType,
+)
+from mcp_audit.redaction import redact_diff_result, redact_scan_result, redact_text
+from mcp_audit.rules import RuleRegistry, audit_config_file, build_default_registry
+from mcp_audit.transports import HttpTransport, StdioTransport, Transport
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+DEFAULT_CONFIG_FILENAME = ".mcp-audit.toml"
+
+
+def load_scan_config(path: str | Path | None = None) -> ScanConfig:
+    """Load ``.mcp-audit.toml`` into a validated ``ScanConfig``.
+
+    If ``path`` is ``None``, automatically loads ``.mcp-audit.toml`` from the current
+    working directory when present, otherwise returns default ``ScanConfig()``.
+    Raises ``FileNotFoundError`` if an explicit ``path`` does not exist, or ``ValueError``
+    if the TOML syntax or configuration schema is invalid.
+    """
+    if path is None:
+        default_path = Path(DEFAULT_CONFIG_FILENAME)
+        if not default_path.is_file():
+            return ScanConfig()
+        cfg_path = default_path
+    else:
+        cfg_path = Path(path)
+        if not cfg_path.is_file():
+            raise FileNotFoundError(f"Configuration file not found: '{cfg_path}'")
+
+    raw_bytes = cfg_path.read_bytes()
+    try:
+        parsed = tomllib.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise ValueError(f"Invalid TOML in configuration file '{cfg_path}': {exc}") from exc
+
+    try:
+        return ScanConfig.model_validate(parsed)
+    except ValidationError as exc:
+        raise ValueError(f"Invalid configuration in '{cfg_path}': {exc}") from exc
+
+
+def detect_transport_type(
+    target: str | Sequence[str],
+    explicit: TransportType | None = None,
+) -> TransportType:
+    """Infer ``TransportType`` from ``target`` unless ``explicit`` is provided."""
+    if explicit is not None:
+        return explicit
+    if isinstance(target, str):
+        stripped = target.strip()
+        if stripped.startswith(("http://", "https://")):
+            path = urlsplit(stripped).path.rstrip("/").lower()
+            if path.endswith("/sse"):
+                return TransportType.SSE
+            return TransportType.STREAMABLE_HTTP
+    return TransportType.STDIO
+
+
+def build_transport(
+    target: str | Sequence[str],
+    *,
+    transport: TransportType | None = None,
+    config: ScanConfig | None = None,
+    env: Mapping[str, str] | None = None,
+    headers: Mapping[str, str] | None = None,
+) -> Transport:
+    """Construct a hardened ``StdioTransport`` or ``HttpTransport`` for ``target``."""
+    cfg = config if config is not None else ScanConfig()
+    resolved_type = detect_transport_type(target, explicit=transport)
+
+    if resolved_type == TransportType.STDIO:
+        return StdioTransport(
+            target,
+            env=env,
+            timeout_seconds=cfg.timeout_seconds,
+            max_response_bytes=cfg.max_response_bytes,
+        )
+
+    if not isinstance(target, str):
+        raise ValueError("HTTP/SSE transport requires a URL string target.")
+
+    return HttpTransport(
+        target,
+        transport_type=resolved_type,
+        headers=headers,
+        timeout_seconds=cfg.timeout_seconds,
+        max_response_bytes=cfg.max_response_bytes,
+        allow_private_ips=cfg.allow_private_ips,
+        follow_redirects=cfg.follow_redirects,
+    )
+
+
+def apply_config_filters(
+    findings: Sequence[Finding],
+    config: ScanConfig,
+) -> list[Finding]:
+    """Filter findings by ``ignored_rules`` / ``allowed_tools`` and apply ``severity_overrides``."""
+    ignored = set(config.ignored_rules)
+    allowed_tools = set(config.allowed_tools)
+    filtered: list[Finding] = []
+
+    for finding in findings:
+        rule_id = finding.rule_id.upper()
+        if rule_id in ignored:
+            continue
+        if (
+            finding.location.target_type in {"tool", "fuzz"}
+            and finding.location.target_name in allowed_tools
+        ):
+            continue
+        override = config.severity_overrides.get(rule_id)
+        if override is not None and override != finding.severity:
+            finding = finding.model_copy(update={"severity": override})
+        filtered.append(finding)
+
+    return filtered
+
+
+def scan_snapshot(
+    snapshot: ServerSnapshot,
+    *,
+    config: ScanConfig | None = None,
+    registry: RuleRegistry | None = None,
+) -> ScanResult:
+    """Run static security rules against an already-collected ``ServerSnapshot``."""
+    cfg = config if config is not None else ScanConfig()
+    rule_registry = registry if registry is not None else build_default_registry()
+
+    started_at = datetime.now(UTC)
+    t0 = time.perf_counter()
+
+    findings = rule_registry.evaluate_all(snapshot, cfg)
+    finished_at = datetime.now(UTC)
+    duration_ms = (time.perf_counter() - t0) * 1000.0
+
+    result = ScanResult(
+        mcp_audit_version=__version__,
+        target=snapshot.target,
+        transport=snapshot.transport,
+        snapshot=snapshot,
+        findings=findings,
+        started_at=started_at,
+        finished_at=finished_at,
+    )
+    if cfg.redact_secrets:
+        result = redact_scan_result(result)
+    result.compute_summary(duration_ms=duration_ms)
+    return result
+
+
+async def scan_server(
+    target: str | Sequence[str],
+    *,
+    transport: TransportType | None = None,
+    config: ScanConfig | None = None,
+    env: Mapping[str, str] | None = None,
+    headers: Mapping[str, str] | None = None,
+    lockfile_path: str | Path | None = None,
+    registry: RuleRegistry | None = None,
+    fuzz_tools: set[str] | None = None,
+) -> ScanResult:
+    """Connect to a live MCP server, run static rules, optional fuzzing, and optional lock diff."""
+    cfg = config if config is not None else ScanConfig()
+    rule_registry = registry if registry is not None else build_default_registry()
+
+    started_at = datetime.now(UTC)
+    t0 = time.perf_counter()
+
+    server_transport = build_transport(
+        target,
+        transport=transport,
+        config=cfg,
+        env=env,
+        headers=headers,
+    )
+
+    findings: list[Finding] = []
+    fuzz_results: list[FuzzCaseResult] = []
+    diff_result: DiffResult | None = None
+
+    async with MCPClient(
+        server_transport,
+        timeout_seconds=cfg.timeout_seconds,
+        max_pages=cfg.max_pages,
+    ) as client:
+        snapshot = await client.collect_snapshot()
+
+        # 1. Static rule evaluation + client-captured protocol anomalies
+        findings.extend(rule_registry.evaluate_all(snapshot, cfg))
+        findings.extend(apply_config_filters(client.anomalies, cfg))
+
+        # 2. Optional lockfile rug-pull diff
+        effective_lock = lockfile_path if lockfile_path is not None else cfg.lockfile_path
+        if effective_lock is not None:
+            lock_path = Path(effective_lock)
+            lockfile = load_lockfile(lock_path)
+            raw_diff = diff_snapshot_against_lockfile(
+                snapshot,
+                lockfile,
+                lockfile_path=str(lock_path),
+            )
+            filtered_diff_findings = apply_config_filters(raw_diff.findings, cfg)
+            diff_result = raw_diff.model_copy(update={"findings": filtered_diff_findings})
+            findings.extend(filtered_diff_findings)
+
+        # 3. Optional active schema-driven fuzzing
+        if cfg.active_fuzz:
+            fuzzer = Fuzzer(cfg)
+            fuzz_results = await fuzzer.fuzz_snapshot(client, snapshot, tool_names=fuzz_tools)
+            for case_res in fuzz_results:
+                findings.extend(apply_config_filters(case_res.findings, cfg))
+
+    finished_at = datetime.now(UTC)
+    duration_ms = (time.perf_counter() - t0) * 1000.0
+
+    result = ScanResult(
+        mcp_audit_version=__version__,
+        target=snapshot.target,
+        transport=snapshot.transport,
+        snapshot=snapshot,
+        findings=findings,
+        fuzz_results=fuzz_results,
+        diff_result=diff_result,
+        started_at=started_at,
+        finished_at=finished_at,
+    )
+    # Mandatory final redaction pass across every Finding, FuzzCaseResult, DiffResult, and target.
+    result = redact_scan_result(result)
+    result.compute_summary(duration_ms=duration_ms)
+    return result
+
+
+def scan_config_file(
+    path: str | Path,
+    *,
+    config: ScanConfig | None = None,
+) -> ScanResult:
+    """Audit a single IDE/agent MCP client JSON configuration file."""
+    return scan_config_paths([path], config=config)
+
+
+def scan_config_paths(
+    paths: Sequence[str | Path],
+    *,
+    config: ScanConfig | None = None,
+) -> ScanResult:
+    """Audit one or more IDE/agent MCP client JSON configuration files."""
+    cfg = config if config is not None else ScanConfig()
+    started_at = datetime.now(UTC)
+    t0 = time.perf_counter()
+
+    resolved_paths = [Path(p) for p in paths]
+    all_findings: list[Finding] = []
+    for cfg_path in resolved_paths:
+        file_findings = audit_config_file(cfg_path)
+        all_findings.extend(apply_config_filters(file_findings, cfg))
+
+    finished_at = datetime.now(UTC)
+    duration_ms = (time.perf_counter() - t0) * 1000.0
+
+    target_label = (
+        str(resolved_paths[0])
+        if len(resolved_paths) == 1
+        else f"{len(resolved_paths)} config files"
+    )
+    result = ScanResult(
+        mcp_audit_version=__version__,
+        target=redact_text(target_label),
+        transport=None,
+        snapshot=None,
+        findings=all_findings,
+        started_at=started_at,
+        finished_at=finished_at,
+    )
+    result = redact_scan_result(result)
+    result.compute_summary(duration_ms=duration_ms)
+    return result
+
+
+async def create_lock(
+    target: str | Sequence[str],
+    *,
+    output_path: str | Path | None = None,
+    transport: TransportType | None = None,
+    config: ScanConfig | None = None,
+    env: Mapping[str, str] | None = None,
+    headers: Mapping[str, str] | None = None,
+) -> Lockfile:
+    """Inspect a live MCP server, build its ``Lockfile``, and optionally write it to disk."""
+    cfg = config if config is not None else ScanConfig()
+    server_transport = build_transport(
+        target,
+        transport=transport,
+        config=cfg,
+        env=env,
+        headers=headers,
+    )
+    async with MCPClient(
+        server_transport,
+        timeout_seconds=cfg.timeout_seconds,
+        max_pages=cfg.max_pages,
+    ) as client:
+        snapshot = await client.collect_snapshot()
+
+    lockfile = create_lockfile(snapshot)
+    if output_path is not None:
+        save_lockfile(lockfile, output_path)
+    return lockfile
+
+
+async def diff_lock(
+    target: str | Sequence[str],
+    lockfile_path: str | Path,
+    *,
+    transport: TransportType | None = None,
+    config: ScanConfig | None = None,
+    env: Mapping[str, str] | None = None,
+    headers: Mapping[str, str] | None = None,
+) -> DiffResult:
+    """Compare a live MCP server against a pinned ``.mcp-audit-lock.json`` lockfile."""
+    cfg = config if config is not None else ScanConfig()
+    lock_path = Path(lockfile_path)
+    lockfile = load_lockfile(lock_path)
+
+    server_transport = build_transport(
+        target,
+        transport=transport,
+        config=cfg,
+        env=env,
+        headers=headers,
+    )
+    async with MCPClient(
+        server_transport,
+        timeout_seconds=cfg.timeout_seconds,
+        max_pages=cfg.max_pages,
+    ) as client:
+        snapshot = await client.collect_snapshot()
+
+    diff = diff_snapshot_against_lockfile(snapshot, lockfile, lockfile_path=str(lock_path))
+    filtered_findings = apply_config_filters(diff.findings, cfg)
+    diff = diff.model_copy(update={"findings": filtered_findings})
+    return redact_diff_result(diff)

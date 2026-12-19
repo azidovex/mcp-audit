@@ -1,0 +1,70 @@
+"""Static security rule engine and IDE config auditor for mcp-audit."""
+
+from __future__ import annotations
+
+from mcp_audit.rules.base import (
+    BUILTIN_RULE_CATALOG,
+    CATALOG_BY_ID,
+    Rule,
+    RuleMetadata,
+    RuleRegistry,
+)
+from mcp_audit.rules.config_rules import (
+    audit_config_data,
+    audit_config_file,
+    discover_ide_config_paths,
+    extract_server_entries,
+)
+from mcp_audit.rules.poisoning import (
+    CrossToolShadowingRule,
+    DataExfiltrationRule,
+    ServerDirectiveOverrideRule,
+    ToolPoisoningRule,
+)
+from mcp_audit.rules.protocol_rules import CapabilityAnnotationRule, UnsafeResourceRule
+from mcp_audit.rules.schema_rules import PermissiveSchemaRule, SensitiveSchemaRule
+from mcp_audit.rules.secrets import MetadataSecretRule, scan_text_for_secret_findings
+from mcp_audit.rules.unicode_rules import HiddenUnicodeRule
+
+
+def build_default_registry() -> RuleRegistry:
+    """Create a ``RuleRegistry`` pre-populated with all built-in static rules (MCP-001..010)."""
+    return RuleRegistry(
+        rules=[
+            ToolPoisoningRule(),
+            DataExfiltrationRule(),
+            ServerDirectiveOverrideRule(),
+            HiddenUnicodeRule(),
+            CrossToolShadowingRule(),
+            SensitiveSchemaRule(),
+            PermissiveSchemaRule(),
+            MetadataSecretRule(),
+            CapabilityAnnotationRule(),
+            UnsafeResourceRule(),
+        ]
+    )
+
+
+__all__ = [
+    "BUILTIN_RULE_CATALOG",
+    "CATALOG_BY_ID",
+    "CapabilityAnnotationRule",
+    "CrossToolShadowingRule",
+    "DataExfiltrationRule",
+    "HiddenUnicodeRule",
+    "MetadataSecretRule",
+    "PermissiveSchemaRule",
+    "Rule",
+    "RuleMetadata",
+    "RuleRegistry",
+    "SensitiveSchemaRule",
+    "ServerDirectiveOverrideRule",
+    "ToolPoisoningRule",
+    "UnsafeResourceRule",
+    "audit_config_data",
+    "audit_config_file",
+    "build_default_registry",
+    "discover_ide_config_paths",
+    "extract_server_entries",
+    "scan_text_for_secret_findings",
+]
