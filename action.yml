@@ -249,7 +249,7 @@ runs:
 
     - name: Post or update PR summary comment
       if: ${{ always() && inputs.comment-pr == 'true' && github.event_name == 'pull_request' && steps.run-audit.outputs.summary-file != '' }}
-      uses: actions/github-script@v7
+      uses: actions/github-script@v9
       env:
         SUMMARY_FILE: ${{ steps.run-audit.outputs.summary-file }}
       with:
