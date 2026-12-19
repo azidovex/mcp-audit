@@ -1,0 +1,66 @@
+site_name: mcp-audit
+site_description: Security scanner, schema-driven fuzzer, and CI test runner for Model Context Protocol (MCP) servers.
+site_url: https://azidovex.github.io/mcp-audit
+repo_url: https://github.com/azidovex/mcp-audit
+repo_name: azidovex/mcp-audit
+edit_uri: edit/main/docs/
+copyright: Copyright &copy; 2026 azidovex
+
+theme:
+  name: material
+  logo: assets/logo.svg
+  favicon: assets/logo.svg
+  palette:
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: cyan
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: cyan
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.annotate
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+
+nav:
+  - Home: index.md
+  - Getting Started: getting-started.md
+  - CLI Reference: cli-reference.md
+  - Rule Catalog: rules.md
+  - Fuzzing & Lockfiles: fuzzing-and-lockfiles.md
+  - CI & GitHub Action: ci-and-github-action.md
+  - Security Model: security-model.md
+  - Benchmarks: benchmarks.md

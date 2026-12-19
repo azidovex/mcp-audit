@@ -1,0 +1,164 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="mcp-audit logo">
+  <defs>
+    <!-- Shield background gradient (deep slate-indigo, strong on both light & dark themes) -->
+    <linearGradient id="shieldBg" x1="80" y1="48" x2="432" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="52%" stop-color="#13203B"/>
+      <stop offset="100%" stop-color="#091124"/>
+    </linearGradient>
+
+    <!-- Subtle radial core glow inside shield -->
+    <radialGradient id="coreGlow" cx="256" cy="242" r="185" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#0EA5E9" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Outer shield rim gradient (electric cyan -> sky -> emerald) -->
+    <linearGradient id="shieldRim" x1="76" y1="48" x2="436" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE"/>
+      <stop offset="50%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+
+    <!-- Radar sweep wedge gradient -->
+    <linearGradient id="radarSweep" x1="256" y1="242" x2="380" y2="145" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.04"/>
+      <stop offset="60%" stop-color="#22D3EE" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#22D3EE" stop-opacity="0.48"/>
+    </linearGradient>
+
+    <!-- Accent gradient for plug & protocol lines -->
+    <linearGradient id="accentCyanEmerald" x1="168" y1="138" x2="344" y2="356" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67E8F9"/>
+      <stop offset="55%" stop-color="#22D3EE"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+
+    <!-- Plug body metallic dark-slate gradient -->
+    <linearGradient id="plugBody" x1="212" y1="192" x2="300" y2="294" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+
+    <!-- Clip path matching inner shield -->
+    <clipPath id="shieldClip">
+      <path d="M256 54 L424 114 C432 117 436 124 436 132 V246 C436 352 362 426 262 460 C258 461.4 254 461.4 250 460 C150 426 76 352 76 246 V132 C76 124 80 117 88 114 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- Outer subtle dark backing halo for extra crisp separation on light backgrounds -->
+  <path
+    d="M256 44 L432 106.8 C442.5 110.5 448 119.5 448 130.5 V246 C448 358 370 436 264 471.5 C258.8 473.2 253.2 473.2 248 471.5 C142 436 64 358 64 246 V130.5 C64 119.5 69.5 110.5 80 106.8 Z"
+    fill="#090E1A"
+  />
+
+  <!-- Main shield body -->
+  <path
+    d="M256 54 L424 114 C432 117 436 124 436 132 V246 C436 352 362 426 262 460 C258 461.4 254 461.4 250 460 C150 426 76 352 76 246 V132 C76 124 80 117 88 114 Z"
+    fill="url(#shieldBg)"
+  />
+
+  <!-- Clipped interior: radar rings, sweep, and protocol motif -->
+  <g clip-path="url(#shieldClip)">
+    <!-- Core atmospheric glow -->
+    <circle cx="256" cy="242" r="185" fill="url(#coreGlow)"/>
+
+    <!-- Subtle technical grid ticks -->
+    <g stroke="#38BDF8" stroke-opacity="0.16" stroke-width="2" stroke-linecap="round">
+      <line x1="256" y1="84" x2="256" y2="108"/>
+      <line x1="256" y1="396" x2="256" y2="424"/>
+      <line x1="98" y1="242" x2="122" y2="242"/>
+      <line x1="390" y1="242" x2="414" y2="242"/>
+    </g>
+
+    <!-- Radar concentric rings -->
+    <circle cx="256" cy="242" r="146" fill="none" stroke="#38BDF8" stroke-opacity="0.18" stroke-width="2" stroke-dasharray="8 8"/>
+    <circle cx="256" cy="242" r="108" fill="none" stroke="#22D3EE" stroke-opacity="0.28" stroke-width="2.5"/>
+    <circle cx="256" cy="242" r="70" fill="none" stroke="#38BDF8" stroke-opacity="0.22" stroke-width="2"/>
+
+    <!-- Radar scan sweep sector (from -72 deg to -12 deg) -->
+    <path
+      d="M256 242 L301 103 A146 146 0 0 1 399 212 Z"
+      fill="url(#radarSweep)"
+    />
+    <!-- Leading radar scan beam -->
+    <line x1="256" y1="242" x2="399" y2="212" stroke="#22D3EE" stroke-width="3" stroke-opacity="0.85" stroke-linecap="round"/>
+
+    <!-- Radar blip (verified/detected target on upper-right ring) -->
+    <circle cx="348" cy="172" r="12" fill="#10B981" fill-opacity="0.22"/>
+    <circle cx="348" cy="172" r="5.5" fill="#34D399"/>
+
+    <!-- Protocol bus traces connecting central MCP plug to 3 endpoint nodes -->
+    <g fill="none" stroke="url(#accentCyanEmerald)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+      <!-- Left node bus -->
+      <path d="M210 242 H174 L154 262"/>
+      <!-- Right node bus -->
+      <path d="M302 242 H338 L358 262"/>
+      <!-- Bottom node bus -->
+      <path d="M256 294 V358"/>
+    </g>
+
+    <!-- Protocol endpoint nodes -->
+    <g>
+      <!-- Left node -->
+      <circle cx="144" cy="272" r="14" fill="#0F172A" stroke="#22D3EE" stroke-width="5"/>
+      <circle cx="144" cy="272" r="4.5" fill="#67E8F9"/>
+
+      <!-- Right node -->
+      <circle cx="368" cy="272" r="14" fill="#0F172A" stroke="#22D3EE" stroke-width="5"/>
+      <circle cx="368" cy="272" r="4.5" fill="#67E8F9"/>
+
+      <!-- Bottom node (emerald verified anchor) -->
+      <circle cx="256" cy="372" r="16" fill="#0F172A" stroke="#10B981" stroke-width="5.5"/>
+      <circle cx="256" cy="372" r="5.5" fill="#34D399"/>
+    </g>
+
+    <!-- Central MCP Plug Motif -->
+    <g>
+      <!-- Two plug prongs -->
+      <rect x="224" y="144" width="16" height="48" rx="8" fill="#E0F2FE"/>
+      <rect x="272" y="144" width="16" height="48" rx="8" fill="#E0F2FE"/>
+
+      <!-- Plug collar bar -->
+      <rect x="200" y="184" width="112" height="22" rx="11" fill="url(#accentCyanEmerald)"/>
+
+      <!-- Plug body (rounded U-shape housing) -->
+      <path
+        d="M208 204 H304 V248 C304 274.5 282.5 296 256 296 C229.5 296 208 274.5 208 248 Z"
+        fill="url(#plugBody)"
+        stroke="url(#accentCyanEmerald)"
+        stroke-width="6.5"
+        stroke-linejoin="round"
+      />
+
+      <!-- Audit checkmark inside plug body -->
+      <path
+        d="M236 248 L250 262 L279 231"
+        fill="none"
+        stroke="#34D399"
+        stroke-width="8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+    </g>
+  </g>
+
+  <!-- Crisp inner highlight bevel -->
+  <path
+    d="M256 64 L416 121.2 C422 123.3 426 128.8 426 135 V246 C426 346 356 416.5 260 449.5 C257.4 450.4 254.6 450.4 252 449.5 C156 416.5 86 346 86 246 V135 C86 128.8 90 123.3 96 121.2 Z"
+    fill="none"
+    stroke="#FFFFFF"
+    stroke-opacity="0.12"
+    stroke-width="2"
+  />
+
+  <!-- Crisp outer shield rim -->
+  <path
+    d="M256 54 L424 114 C432 117 436 124 436 132 V246 C436 352 362 426 262 460 C258 461.4 254 461.4 250 460 C150 426 76 352 76 246 V132 C76 124 80 117 88 114 Z"
+    fill="none"
+    stroke="url(#shieldRim)"
+    stroke-width="10"
+    stroke-linejoin="round"
+  />
+</svg>
