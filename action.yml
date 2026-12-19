@@ -1,0 +1,296 @@
+name: "mcp-audit Security Scanner"
+description: "Security scanner, schema-driven fuzzer, and rug-pull detector for Model Context Protocol (MCP) servers."
+author: "azidovex"
+
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  mode:
+    description: "Command mode to run: scan, diff, or scan-config."
+    required: false
+    default: "scan"
+  target:
+    description: "Target MCP server command or URL (or config path for scan-config; optional for scan-config auto-discovery)."
+    required: false
+    default: ""
+  transport:
+    description: "Transport protocol: auto, stdio, http, streamable-http, or sse."
+    required: false
+    default: "auto"
+  fuzz:
+    description: "Enable opt-in schema-driven active fuzzing (true/false)."
+    required: false
+    default: "false"
+  max-fuzz-cases:
+    description: "Maximum fuzz cases per tool when fuzz is true."
+    required: false
+    default: "15"
+  fail-on:
+    description: "Minimum severity threshold to fail the step: critical, high, medium, low, info, or none."
+    required: false
+    default: "high"
+  format:
+    description: "Primary console/report output format: table, json, sarif, junit, html, or markdown."
+    required: false
+    default: "table"
+  output-file:
+    description: "Optional file path to write the primary report."
+    required: false
+    default: ""
+  sarif-file:
+    description: "Optional path to write a SARIF 2.1.0 report (required if upload-sarif is true; defaults to mcp-audit.sarif when upload-sarif is true)."
+    required: false
+    default: ""
+  upload-sarif:
+    description: "Upload SARIF 2.1.0 report to GitHub Code Scanning (true/false)."
+    required: false
+    default: "false"
+  lockfile:
+    description: "Path to .mcp-audit-lock.json for diff mode."
+    required: false
+    default: ".mcp-audit-lock.json"
+  config:
+    description: "Optional path to .mcp-audit.toml configuration file."
+    required: false
+    default: ""
+  timeout:
+    description: "Per-request timeout in seconds."
+    required: false
+    default: "30"
+  allow-private-ips:
+    description: "Allow HTTP connections to private/loopback IPs (true/false)."
+    required: false
+    default: "false"
+  comment-pr:
+    description: "Post or update a pull request comment with a Markdown summary table (true/false)."
+    required: false
+    default: "false"
+  python-version:
+    description: "Python version to install via uv."
+    required: false
+    default: "3.12"
+  mcp-audit-version:
+    description: "Optional mcp-audit version or spec (e.g. '==0.1.0'). Defaults to local action source if available, else latest PyPI release."
+    required: false
+    default: ""
+
+outputs:
+  exit-code:
+    description: "Exit code returned by mcp-audit."
+    value: ${{ steps.run-audit.outputs.exit-code }}
+  sarif-file:
+    description: "Path to the generated SARIF 2.1.0 report, if created."
+    value: ${{ steps.run-audit.outputs.sarif-file }}
+  summary-file:
+    description: "Path to the generated Markdown summary report, if created."
+    value: ${{ steps.run-audit.outputs.summary-file }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        enable-cache: true
+
+    - name: Install Python and mcp-audit
+      shell: bash
+      env:
+        INPUT_PYTHON_VERSION: ${{ inputs.python-version }}
+        INPUT_VERSION: ${{ inputs.mcp-audit-version }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        uv python install "${INPUT_PYTHON_VERSION}"
+        if [ -n "${INPUT_VERSION}" ]; then
+          uv tool install --python "${INPUT_PYTHON_VERSION}" "mcp-audit${INPUT_VERSION}"
+        elif [ -f "${ACTION_PATH}/pyproject.toml" ]; then
+          uv tool install --python "${INPUT_PYTHON_VERSION}" --from "${ACTION_PATH}" mcp-audit
+        else
+          uv tool install --python "${INPUT_PYTHON_VERSION}" mcp-audit
+        fi
+
+    - name: Run mcp-audit
+      id: run-audit
+      shell: bash
+      env:
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_TRANSPORT: ${{ inputs.transport }}
+        INPUT_FUZZ: ${{ inputs.fuzz }}
+        INPUT_MAX_FUZZ_CASES: ${{ inputs.max-fuzz-cases }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_OUTPUT_FILE: ${{ inputs.output-file }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
+        INPUT_LOCKFILE: ${{ inputs.lockfile }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_TIMEOUT: ${{ inputs.timeout }}
+        INPUT_ALLOW_PRIVATE_IPS: ${{ inputs.allow-private-ips }}
+        INPUT_COMMENT_PR: ${{ inputs.comment-pr }}
+      run: |
+        set -uo pipefail
+
+        SARIF_OUT="${INPUT_SARIF_FILE}"
+        if [ "${INPUT_UPLOAD_SARIF}" = "true" ] && [ -z "${SARIF_OUT}" ]; then
+          SARIF_OUT="mcp-audit.sarif"
+        fi
+
+        SUMMARY_OUT="${RUNNER_TEMP}/mcp-audit-summary.md"
+
+        build_common_args() {
+          local -n _arr=$1
+          if [ -n "${INPUT_TIMEOUT}" ]; then
+            _arr+=(--timeout "${INPUT_TIMEOUT}")
+          fi
+          if [ "${INPUT_ALLOW_PRIVATE_IPS}" = "true" ]; then
+            _arr+=(--allow-private-ips)
+          fi
+        }
+
+        run_cmd() {
+          local fmt="$1"
+          local out_file="$2"
+          local -a args=()
+
+          case "${INPUT_MODE}" in
+            scan)
+              if [ -z "${INPUT_TARGET}" ]; then
+                echo "::error::input 'target' is required when mode is 'scan'"
+                return 2
+              fi
+              args=(scan "${INPUT_TARGET}" --transport "${INPUT_TRANSPORT}" --fail-on "${INPUT_FAIL_ON}" --format "${fmt}")
+              build_common_args args
+              if [ "${INPUT_FUZZ}" = "true" ]; then
+                args+=(--fuzz --max-fuzz-cases "${INPUT_MAX_FUZZ_CASES}")
+              fi
+              if [ -n "${INPUT_CONFIG}" ]; then
+                args+=(--config "${INPUT_CONFIG}")
+              fi
+              if [ -n "${out_file}" ]; then
+                args+=(--output "${out_file}")
+              fi
+              ;;
+            diff)
+              if [ -z "${INPUT_TARGET}" ]; then
+                echo "::error::input 'target' is required when mode is 'diff'"
+                return 2
+              fi
+              local diff_fmt="${fmt}"
+              if [ "${diff_fmt}" != "json" ] && [ "${diff_fmt}" != "table" ] && [ "${diff_fmt}" != "terminal" ]; then
+                diff_fmt="table"
+              fi
+              args=(diff "${INPUT_TARGET}" --lockfile "${INPUT_LOCKFILE}" --transport "${INPUT_TRANSPORT}" --format "${diff_fmt}")
+              build_common_args args
+              ;;
+            scan-config)
+              args=(scan-config)
+              if [ -n "${INPUT_TARGET}" ]; then
+                args+=("${INPUT_TARGET}")
+              fi
+              args+=(--fail-on "${INPUT_FAIL_ON}" --format "${fmt}")
+              if [ -n "${out_file}" ]; then
+                args+=(--output "${out_file}")
+              fi
+              ;;
+            *)
+              echo "::error::Unsupported mode '${INPUT_MODE}'. Expected scan, diff, or scan-config."
+              return 2
+              ;;
+          esac
+
+          mcp-audit "${args[@]}"
+        }
+
+        set +e
+        run_cmd "${INPUT_FORMAT}" "${INPUT_OUTPUT_FILE}"
+        EXIT_CODE=$?
+        set -e
+
+        if [ -n "${SARIF_OUT}" ] && [ "${INPUT_MODE}" != "diff" ]; then
+          set +e
+          run_cmd "sarif" "${SARIF_OUT}" >/dev/null 2>&1 || true
+          set -e
+          if [ -f "${SARIF_OUT}" ]; then
+            echo "sarif-file=${SARIF_OUT}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "sarif-file=" >> "${GITHUB_OUTPUT}"
+          fi
+        else
+          echo "sarif-file=" >> "${GITHUB_OUTPUT}"
+        fi
+
+        if [ "${INPUT_COMMENT_PR}" = "true" ] && [ "${INPUT_MODE}" != "diff" ]; then
+          set +e
+          run_cmd "markdown" "${SUMMARY_OUT}" >/dev/null 2>&1 || true
+          set -e
+          if [ -f "${SUMMARY_OUT}" ]; then
+            echo "summary-file=${SUMMARY_OUT}" >> "${GITHUB_OUTPUT}"
+            cat "${SUMMARY_OUT}" >> "${GITHUB_STEP_SUMMARY}"
+          else
+            echo "summary-file=" >> "${GITHUB_OUTPUT}"
+          fi
+        else
+          echo "summary-file=" >> "${GITHUB_OUTPUT}"
+        fi
+
+        echo "exit-code=${EXIT_CODE}" >> "${GITHUB_OUTPUT}"
+        exit 0
+
+    - name: Upload SARIF to GitHub Code Scanning
+      if: ${{ always() && inputs.upload-sarif == 'true' && steps.run-audit.outputs.sarif-file != '' }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ steps.run-audit.outputs.sarif-file }}
+        category: mcp-audit
+
+    - name: Post or update PR summary comment
+      if: ${{ always() && inputs.comment-pr == 'true' && github.event_name == 'pull_request' && steps.run-audit.outputs.summary-file != '' }}
+      uses: actions/github-script@v7
+      env:
+        SUMMARY_FILE: ${{ steps.run-audit.outputs.summary-file }}
+      with:
+        script: |
+          const fs = require('fs');
+          const marker = '<!-- mcp-audit-pr-comment -->';
+          const summaryPath = process.env.SUMMARY_FILE;
+          if (!summaryPath || !fs.existsSync(summaryPath)) {
+            core.info('No mcp-audit markdown summary found; skipping PR comment.');
+            return;
+          }
+          const body = `${marker}\n${fs.readFileSync(summaryPath, 'utf8')}`;
+          const { owner, repo } = context.repo;
+          const issue_number = context.issue.number;
+          const comments = await github.paginate(github.rest.issues.listComments, {
+            owner,
+            repo,
+            issue_number,
+            per_page: 100,
+          });
+          const existing = comments.find((c) => c.body && c.body.includes(marker));
+          if (existing) {
+            await github.rest.issues.updateComment({
+              owner,
+              repo,
+              comment_id: existing.id,
+              body,
+            });
+          } else {
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number,
+              body,
+            });
+          }
+
+    - name: Enforce mcp-audit exit code
+      if: ${{ always() }}
+      shell: bash
+      env:
+        AUDIT_EXIT_CODE: ${{ steps.run-audit.outputs.exit-code }}
+      run: |
+        exit "${AUDIT_EXIT_CODE:-1}"
