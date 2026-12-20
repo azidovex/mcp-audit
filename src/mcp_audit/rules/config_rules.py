@@ -1,7 +1,7 @@
 """IDE and MCP client configuration auditor (MCP-011..MCP-015).
 
-Supports Claude Desktop, Cursor, VS Code, Windsurf, and Gemini CLI JSON formats
-(``mcpServers``, ``servers``, and ``mcp.servers``).
+Supports Claude Desktop, Cursor, VS Code, Windsurf, Gemini CLI, Zed, and Continue
+JSON formats (``mcpServers``, ``servers``, ``mcp.servers``, and ``context_servers``).
 """
 
 from __future__ import annotations
@@ -60,16 +60,52 @@ _DOCKER_VALUE_FLAGS: frozenset[str] = frozenset(
 )
 
 
+def _normalize_server_entry(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Normalize Zed nested ``command`` objects and Continue ``transport`` blocks."""
+    raw_cmd = cfg.get("command")
+    if isinstance(raw_cmd, dict):
+        normalized = dict(cfg)
+        path = raw_cmd.get("path")
+        normalized["command"] = path if isinstance(path, str) else ""
+        if "args" not in normalized and isinstance(raw_cmd.get("args"), list):
+            normalized["args"] = raw_cmd["args"]
+        if "env" not in normalized and isinstance(raw_cmd.get("env"), dict):
+            normalized["env"] = raw_cmd["env"]
+        return normalized
+
+    transport = cfg.get("transport")
+    if isinstance(transport, dict):
+        normalized = dict(cfg)
+        for field in ("command", "args", "env", "url", "headers"):
+            if field not in normalized and field in transport:
+                normalized[field] = transport[field]
+        return normalized
+
+    return cfg
+
+
+def _extract_server_list(items: list[Any], servers: dict[str, dict[str, Any]]) -> None:
+    """Add Continue-style list entries (each a dict with optional ``name``) to ``servers``."""
+    for idx, entry in enumerate(items):
+        if not isinstance(entry, dict):
+            continue
+        raw_name = entry.get("name")
+        name = raw_name if isinstance(raw_name, str) and raw_name.strip() else f"server-{idx}"
+        servers[name] = _normalize_server_entry(entry)
+
+
 def extract_server_entries(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Extract normalized ``{server_name: server_config}`` mapping from IDE JSON config data."""
     servers: dict[str, dict[str, Any]] = {}
 
-    for top_key in ("mcpServers", "servers"):
+    for top_key in ("mcpServers", "servers", "context_servers"):
         block = data.get(top_key)
         if isinstance(block, dict):
             for name, cfg in block.items():
                 if isinstance(name, str) and isinstance(cfg, dict):
-                    servers[name] = cfg
+                    servers[name] = _normalize_server_entry(cfg)
+        elif top_key == "mcpServers" and isinstance(block, list):
+            _extract_server_list(block, servers)
 
     mcp_block = data.get("mcp")
     if isinstance(mcp_block, dict):
@@ -77,7 +113,13 @@ def extract_server_entries(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
         if isinstance(nested, dict):
             for name, cfg in nested.items():
                 if isinstance(name, str) and isinstance(cfg, dict):
-                    servers[name] = cfg
+                    servers[name] = _normalize_server_entry(cfg)
+
+    experimental = data.get("experimental")
+    if isinstance(experimental, dict):
+        continue_servers = experimental.get("modelContextProtocolServers")
+        if isinstance(continue_servers, list):
+            _extract_server_list(continue_servers, servers)
 
     return servers
 
@@ -586,6 +628,12 @@ def discover_ide_config_paths(home: Path | None = None) -> list[Path]:
         xdg_config / "Code/User/mcp.json",
         base / "Library/Application Support/Code/User/mcp.json",
         appdata / "Code/User/mcp.json",
+        # Zed (Linux/XDG, macOS, Windows)
+        xdg_config / "zed/settings.json",
+        base / "Library/Application Support/Zed/settings.json",
+        appdata / "Zed/settings.json",
+        # Continue (Linux, macOS, Windows)
+        base / ".continue/config.json",
     ]
 
     found: list[Path] = []
