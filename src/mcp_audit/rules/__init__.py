@@ -15,6 +15,13 @@ from mcp_audit.rules.config_rules import (
     discover_ide_config_paths,
     extract_server_entries,
 )
+from mcp_audit.rules.custom_rules import (
+    CustomRegexRule,
+    CustomRuleDefinition,
+    CustomRulesFile,
+    load_custom_rules_file,
+    validate_and_compile_pattern,
+)
 from mcp_audit.rules.poisoning import (
     CrossToolShadowingRule,
     DataExfiltrationRule,
@@ -50,6 +57,9 @@ __all__ = [
     "CATALOG_BY_ID",
     "CapabilityAnnotationRule",
     "CrossToolShadowingRule",
+    "CustomRegexRule",
+    "CustomRuleDefinition",
+    "CustomRulesFile",
     "DataExfiltrationRule",
     "HiddenUnicodeRule",
     "MetadataSecretRule",
@@ -66,5 +76,7 @@ __all__ = [
     "build_default_registry",
     "discover_ide_config_paths",
     "extract_server_entries",
+    "load_custom_rules_file",
     "scan_text_for_secret_findings",
+    "validate_and_compile_pattern",
 ]

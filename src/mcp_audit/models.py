@@ -243,7 +243,7 @@ class Finding(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     rule_id: str = Field(
-        pattern=r"^MCP-\d{3}$",
+        pattern=r"^(?:MCP-\d{3}|CUSTOM-[A-Z0-9][A-Z0-9_-]{0,56})$",
         description="Stable rule identifier (e.g. MCP-001).",
     )
     title: str
@@ -373,6 +373,7 @@ class ScanConfig(BaseModel):
     fuzz_allow_destructive: bool = False
     # Lockfile & reporting
     lockfile_path: str | None = None
+    rules_file: str | None = None
     report_format: ReportFormat = ReportFormat.TERMINAL
     cache_dir: str = ".mcp_audit_cache"
 

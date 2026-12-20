@@ -195,3 +195,65 @@ class TestCLIScanLockDiffAndConfig:
         res_empty = runner.invoke(app, ["scan-config", "--format", "json"])
         assert res_empty.exit_code == int(ExitCode.OK)
         assert json.loads(res_empty.stdout)["summary"]["total_findings"] == 0
+
+
+def test_cli_scan_with_custom_rules_file(tmp_path: Path, safe_server_path: Path) -> None:
+    """mcp-audit scan --rules-file applies custom YAML rules to a live server."""
+    rules_yaml = tmp_path / "org-rules.yaml"
+    rules_yaml.write_text(
+        """
+rules:
+  - id: CUSTOM-100
+    title: Weather tool banned by policy
+    severity: HIGH
+    pattern: "weather"
+    target: tool_name
+    remediation: Remove weather tool.
+""",
+        encoding="utf-8",
+    )
+    res = runner.invoke(
+        app,
+        [
+            "scan",
+            f"{sys.executable} {safe_server_path}",
+            "--rules-file",
+            str(rules_yaml),
+            "--format",
+            "json",
+            "--fail-on",
+            "high",
+        ],
+    )
+    assert res.exit_code == 1, res.stdout
+    data = json.loads(res.stdout)
+    assert any(f["rule_id"] == "CUSTOM-100" for f in data["findings"])
+
+
+def test_cli_scan_with_invalid_rules_file_returns_usage_error(
+    tmp_path: Path, safe_server_path: Path
+) -> None:
+    """mcp-audit scan --rules-file with invalid regex exits with USAGE_ERROR (2)."""
+    bad_yaml = tmp_path / "bad-rules.yaml"
+    bad_yaml.write_text(
+        """
+rules:
+  - id: CUSTOM-999
+    title: ReDoS pattern
+    severity: HIGH
+    pattern: "(a+)+$"
+    target: all
+    remediation: Avoid nested quantifiers.
+""",
+        encoding="utf-8",
+    )
+    res = runner.invoke(
+        app,
+        [
+            "scan",
+            f"{sys.executable} {safe_server_path}",
+            "--rules-file",
+            str(bad_yaml),
+        ],
+    )
+    assert res.exit_code == 2

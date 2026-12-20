@@ -285,6 +285,10 @@ def scan(
         Path | None,
         typer.Option("--lockfile", help="Optional .mcp-audit-lock.json to diff during scan."),
     ] = None,
+    rules_file: Annotated[
+        Path | None,
+        typer.Option("--rules-file", help="Path to custom YAML static rules file."),
+    ] = None,
     ignore_rule: Annotated[
         list[str] | None,
         typer.Option("--ignore-rule", help="Rule ID to suppress (repeatable)."),
@@ -319,6 +323,8 @@ def scan(
         updates["fuzz_timeout_seconds"] = min(timeout, cfg.fuzz_timeout_seconds)
     if allow_private_ips is not None:
         updates["allow_private_ips"] = allow_private_ips
+    if rules_file is not None:
+        updates["rules_file"] = str(rules_file)
     if ignore_rule:
         merged_ignored = list(
             dict.fromkeys([*cfg.ignored_rules, *(r.upper() for r in ignore_rule)])
