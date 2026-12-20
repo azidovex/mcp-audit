@@ -103,3 +103,24 @@ Check committed `.cursor/mcp.json` or `mcp.json` files for hardcoded secrets, un
 - **JSON (`--format json`):** Machine-readable structured `ScanResult` for custom policy gates.
 - **HTML (`--format html`):** Self-contained, XSS-escaped static report suitable for CI build artifacts.
 - **Markdown (`--format markdown`):** Clean summary tables for PR comments and job summaries.
+
+---
+
+## `pre-commit` Integration
+
+Run `mcp-audit` automatically on staged MCP config files or lockfile changes by adding it to `.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: https://github.com/azidovex/mcp-audit
+    rev: v0.3.0
+    hooks:
+      - id: mcp-audit-scan-config
+      - id: mcp-audit-diff
+        args: ["npx -y @modelcontextprotocol/server-filesystem@0.6.2 /tmp", "--lockfile", ".mcp-audit-lock.json"]
+```
+
+| Hook ID | Entry | Purpose |
+| --- | --- | --- |
+| `mcp-audit-scan-config` | `mcp-audit scan-config` | Audits staged IDE/agent MCP JSON configuration files. |
+| `mcp-audit-diff` | `mcp-audit diff` | Verifies an MCP server against a committed `.mcp-audit-lock.json`. |
