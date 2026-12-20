@@ -1,6 +1,6 @@
 # Rule Catalog
 
-`mcp-audit` includes **22 built-in security rules** (`MCP-001` through `MCP-018` and `MCP-020` through `MCP-023`) covering static metadata analysis, IDE client configurations, lockfile rug-pull detection, and active schema-driven fuzzing.
+`mcp-audit` includes **23 built-in security rules** (`MCP-001` through `MCP-023`) covering static metadata analysis, IDE client configurations, lockfile rug-pull detection, and active schema-driven fuzzing.
 
 You can view this catalog from the CLI at any time with:
 
@@ -30,6 +30,7 @@ mcp-audit rules
 | `MCP-016` | `CRITICAL` | `rug-pull` | `CWE-494` | Modified Server Definition Since Lockfile (Potential Rug Pull) |
 | `MCP-017` | `MEDIUM` | `rug-pull` | `CWE-494` | New Unpinned Entity Added Since Lockfile |
 | `MCP-018` | `LOW` | `rug-pull` | `CWE-494` | Pinned Entity Removed Since Lockfile |
+| `MCP-019` | `HIGH` | `capabilities` | `CWE-598` | Insecure OAuth 2.1 / HTTP Auth Configuration |
 | `MCP-020` | `HIGH` | `fuzzing` | `CWE-248` | Server Crash Under Fuzzing |
 | `MCP-021` | `MEDIUM` | `fuzzing` | `CWE-400` | Server Timeout / Hang Under Fuzzing |
 | `MCP-022` | `MEDIUM` | `fuzzing` | `CWE-209` | Unhandled Exception or Stack Trace Leak Under Fuzzing |
@@ -133,6 +134,15 @@ mcp-audit rules
 ### `MCP-018` — Pinned Entity Removed Since Lockfile
 - **Default Severity:** `LOW` | **Category:** `rug-pull` | **CWE:** `CWE-494`
 - **What it detects:** A previously pinned tool, resource, or prompt is no longer exposed by the server.
+
+---
+
+## OAuth 2.1 / HTTP Auth Hygiene (`MCP-019`)
+
+### `MCP-019` — Insecure OAuth 2.1 / HTTP Auth Configuration
+- **Default Severity:** `HIGH` | **Category:** `capabilities` / `config` | **CWE:** `CWE-598` / `CWE-319`
+- **What it detects:** Non-HTTPS (`http://`) OAuth 2.1 metadata, issuer, authorization, or token endpoints on non-loopback hosts, and sensitive authentication parameters (`access_token`, `api_key`, `client_secret`, `token`, etc.) embedded in URL query strings in remote server metadata or IDE configs. Matched credential values are always redacted.
+- **Remediation:** Serve all remote OAuth 2.1 endpoints over HTTPS (TLS 1.2+) and pass tokens via `Authorization` HTTP headers instead of URL query strings.
 
 ---
 

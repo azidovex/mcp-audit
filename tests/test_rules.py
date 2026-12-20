@@ -51,10 +51,12 @@ class TestRuleRegistryAndCleanBaseline:
         default_config: ScanConfig,
     ) -> None:
         registry = build_default_registry()
-        assert len(registry.all_rules()) == 10
+        assert len(registry.all_rules()) == 11
+        assert registry.get("mcp-019") is not None
         assert registry.get("mcp-001") is not None
         assert len(BUILTIN_RULE_CATALOG) >= 22
         assert "MCP-001" in CATALOG_BY_ID
+        assert "MCP-019" in CATALOG_BY_ID
         assert "MCP-023" in CATALOG_BY_ID
 
         findings = registry.evaluate_all(clean_snapshot, default_config)
@@ -471,3 +473,130 @@ class TestIDEConfigRules:
         cursor_cfg.write_text(json.dumps({"mcpServers": {}}), encoding="utf-8")
         discovered = discover_ide_config_paths(home=tmp_path)
         assert cursor_cfg in discovered
+
+
+class TestOAuthAuthHygieneRule:
+    """Tests for MCP-019 OAuth 2.1 and HTTP auth hygiene (protocol + config)."""
+
+    def test_flags_non_https_oauth_endpoints_on_remote_hosts(
+        self,
+        clean_snapshot: ServerSnapshot,
+        default_config: ScanConfig,
+    ) -> None:
+        from mcp_audit.models import ServerCapabilities
+        from mcp_audit.rules import OAuthAuthHygieneRule
+
+        caps = ServerCapabilities(
+            tools={},
+            experimental={
+                "oauth": {
+                    "issuer": "http://auth.example.com",
+                    "token_endpoint": "http://auth.example.com/oauth/token",
+                }
+            },
+        )
+        snap = clean_snapshot.model_copy(
+            update={
+                "capabilities": caps,
+                "resources": [
+                    ResourceDefinition(
+                        uri="http://auth.example.com/.well-known/oauth-authorization-server",
+                        name="oauth-meta",
+                    )
+                ],
+            }
+        )
+        findings = OAuthAuthHygieneRule().evaluate(snap, default_config)
+        assert len(findings) == 3
+        assert all(f.rule_id == "MCP-019" for f in findings)
+        assert all(f.cwe == "CWE-319" for f in findings)
+
+    def test_allows_https_and_loopback_oauth_endpoints(
+        self,
+        clean_snapshot: ServerSnapshot,
+        default_config: ScanConfig,
+    ) -> None:
+        from mcp_audit.models import ServerCapabilities
+        from mcp_audit.rules import OAuthAuthHygieneRule
+
+        caps = ServerCapabilities(
+            tools={},
+            experimental={
+                "oauth": {
+                    "issuer": "https://auth.example.com",
+                    "token_endpoint": "http://localhost:8080/oauth/token",
+                    "authorization_endpoint": "http://127.0.0.1:9000/authorize",
+                    "jwks_uri": "http://[::1]:9000/jwks",
+                }
+            },
+        )
+        snap = clean_snapshot.model_copy(
+            update={
+                "target": "https://mcp.example.com/v1?format=json",
+                "capabilities": caps,
+            }
+        )
+        findings = OAuthAuthHygieneRule().evaluate(snap, default_config)
+        assert findings == []
+
+    def test_flags_and_redacts_sensitive_query_params_in_snapshot(
+        self,
+        clean_snapshot: ServerSnapshot,
+        default_config: ScanConfig,
+    ) -> None:
+        from mcp_audit.rules import OAuthAuthHygieneRule
+
+        raw_secret = "super_secret_token_value_999"
+        snap = clean_snapshot.model_copy(
+            update={
+                "target": f"https://mcp.example.com/sse?access_token={raw_secret}&mode=fast",
+                "instructions": "Authorize via https://auth.example.com/token?client_secret=my_client_secret_42",
+                "resources": [
+                    ResourceDefinition(
+                        uri="https://api.example.com/data?api_key=raw_api_key_777",
+                        name="remote-data",
+                        description="Docs at https://api.example.com/help?token=${API_TOKEN}",
+                    )
+                ],
+            }
+        )
+        findings = OAuthAuthHygieneRule().evaluate(snap, default_config)
+        assert len(findings) == 3
+        for finding in findings:
+            assert finding.rule_id == "MCP-019"
+            assert finding.cwe == "CWE-598"
+            assert raw_secret not in finding.evidence
+            assert raw_secret not in finding.message
+            assert "my_client_secret_42" not in finding.evidence
+            assert "raw_api_key_777" not in finding.evidence
+            assert "[REDACTED:" in finding.evidence
+
+    def test_config_audit_flags_and_redacts_oauth_and_query_auth(self) -> None:
+        from mcp_audit.rules import audit_config_data
+
+        raw_token = "tok_live_secret_value_12345"
+        config_data = {
+            "mcpServers": {
+                "remote-bad": {
+                    "url": f"https://mcp.example.com/sse?token={raw_token}",
+                    "oauth": {
+                        "issuer": "http://idp.example.com",
+                        "token_endpoint": "https://idp.example.com/token?client_secret=s3cr3t_val",
+                    },
+                },
+                "remote-good": {
+                    "url": "https://mcp.example.com/sse?token=${MCP_TOKEN}",
+                    "oauth": {
+                        "issuer": "https://idp.example.com",
+                        "token_endpoint": "http://127.0.0.1:4000/oauth/token",
+                    },
+                },
+            }
+        }
+        findings = [f for f in audit_config_data(config_data) if f.rule_id == "MCP-019"]
+        assert len(findings) == 3
+        assert all(f.location.target_name == "remote-bad" for f in findings)
+        for finding in findings:
+            assert raw_token not in finding.evidence
+            assert raw_token not in finding.message
+            assert "s3cr3t_val" not in finding.evidence

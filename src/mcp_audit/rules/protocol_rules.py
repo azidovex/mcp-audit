@@ -1,9 +1,11 @@
-"""Protocol compliance, capability/annotation, and resource URI rules (MCP-009, MCP-010)."""
+"""Protocol compliance, capability, resource URI, and OAuth/HTTP auth rules."""
 
 from __future__ import annotations
 
+import ipaddress
 import re
-from urllib.parse import unquote, urlparse
+from typing import Any
+from urllib.parse import parse_qsl, unquote, urlencode, urlparse, urlunparse
 
 from mcp_audit.models import (
     Finding,
@@ -13,7 +15,7 @@ from mcp_audit.models import (
     ServerSnapshot,
     Severity,
 )
-from mcp_audit.redaction import redact_text
+from mcp_audit.redaction import is_placeholder_value, redact_finding, redact_text
 
 # MCP tool identifier format check (alphanumeric, underscore, hyphen, dot; 1..128 chars).
 _VALID_TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
@@ -350,6 +352,312 @@ class UnsafeResourceRule:
                                 field="uri",
                             ),
                             cwe="CWE-22",
+                        )
+                    )
+
+        return findings
+
+
+# Sensitive authentication parameters that must never be passed in URL query strings.
+SENSITIVE_AUTH_QUERY_PARAMS: frozenset[str] = frozenset(
+    {
+        "access_token",
+        "api_key",
+        "apikey",
+        "auth_token",
+        "client_secret",
+        "id_token",
+        "refresh_token",
+        "token",
+    }
+)
+
+# Keywords indicating an OAuth 2.1 / OIDC endpoint key or path.
+_OAUTH_KEY_HINTS: tuple[str, ...] = (
+    "oauth",
+    "oidc",
+    "issuer",
+    "token_endpoint",
+    "token_url",
+    "tokenurl",
+    "authorization_endpoint",
+    "authorization_url",
+    "authorizationurl",
+    "authorization_server",
+    "jwks",
+    "resource_metadata",
+    "auth_url",
+    "authurl",
+    "metadata_url",
+    "metadataurl",
+)
+_OAUTH_PATH_HINTS: tuple[str, ...] = (
+    "/.well-known/oauth-",
+    "/.well-known/openid-configuration",
+    "/oauth",
+    "/oauth2",
+    "/oidc",
+    "/token",
+    "/authorize",
+    "/jwks",
+)
+_HTTP_URL_RE = re.compile(r"https?://(?:\[[0-9a-fA-F:]+\])?[^\s\"'<>\)]+", re.IGNORECASE)
+
+
+def is_loopback_host(host: str | None) -> bool:
+    """Return True if ``host`` refers to localhost or a loopback IP address."""
+    if not host:
+        return False
+    normalized = host.strip().lower().strip("[]")
+    if normalized == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(normalized).is_loopback
+    except ValueError:
+        return False
+
+
+def is_oauth_endpoint_url(url: str, *, key_hint: str = "") -> bool:
+    """Return True if ``url`` or its ``key_hint`` identifies an OAuth 2.1 / auth endpoint."""
+    key_lower = key_hint.lower()
+    if any(hint in key_lower for hint in _OAUTH_KEY_HINTS):
+        return True
+    parsed = urlparse(url)
+    path_lower = (parsed.path or "").lower()
+    return any(hint in path_lower for hint in _OAUTH_PATH_HINTS)
+
+
+def _safe_urlparse(url: str) -> Any | None:
+    try:
+        return urlparse(url)
+    except ValueError:
+        return None
+
+
+def is_insecure_oauth_url(url: str, *, key_hint: str = "") -> bool:
+    """Return True if ``url`` is a plaintext http:// OAuth endpoint on a non-loopback host."""
+    parsed = _safe_urlparse(url)
+    if parsed is None:
+        return False
+    if parsed.scheme.lower() != "http":
+        return False
+    if not parsed.hostname or is_loopback_host(parsed.hostname):
+        return False
+    return is_oauth_endpoint_url(url, key_hint=key_hint)
+
+
+def find_sensitive_query_params(url: str) -> list[str]:
+    """Return sensitive auth query parameter names with non-placeholder values in ``url``."""
+    parsed = _safe_urlparse(url)
+    if parsed is None or not parsed.query:
+        return []
+    flagged: list[str] = []
+    seen: set[str] = set()
+    for raw_key, raw_val in parse_qsl(parsed.query, keep_blank_values=False):
+        key_lower = raw_key.strip().lower()
+        val_stripped = raw_val.strip()
+        if (
+            key_lower in SENSITIVE_AUTH_QUERY_PARAMS
+            and val_stripped
+            and not is_placeholder_value(val_stripped)
+            and key_lower not in seen
+        ):
+            seen.add(key_lower)
+            flagged.append(raw_key)
+    return flagged
+
+
+def sanitize_url_for_evidence(url: str) -> str:
+    """Redact sensitive query parameter values and any embedded secrets before emitting evidence."""
+    parsed = _safe_urlparse(url)
+    if parsed is not None and parsed.query:
+        sanitized_pairs: list[tuple[str, str]] = []
+        for raw_key, raw_val in parse_qsl(parsed.query, keep_blank_values=True):
+            if (
+                raw_key.strip().lower() in SENSITIVE_AUTH_QUERY_PARAMS
+                and raw_val.strip()
+                and not is_placeholder_value(raw_val.strip())
+            ):
+                sanitized_pairs.append((raw_key, "[REDACTED:QUERY_CREDENTIAL]"))
+            else:
+                sanitized_pairs.append((raw_key, raw_val))
+        safe_query = urlencode(sanitized_pairs, safe="[]:")
+        rebuilt = urlunparse(parsed._replace(query=safe_query))
+    else:
+        rebuilt = url
+    return redact_text(rebuilt)
+
+
+def _iter_urls_from_metadata(
+    obj: Any,
+    prefix: str,
+) -> list[tuple[str, str]]:
+    """Recursively collect ``(field_path, url)`` pairs from nested metadata structures."""
+    collected: list[tuple[str, str]] = []
+    if isinstance(obj, str):
+        for match in _HTTP_URL_RE.findall(obj):
+            collected.append((prefix, match.rstrip(".,;")))
+    elif isinstance(obj, dict):
+        for key, value in obj.items():
+            if not isinstance(key, str):
+                continue
+            child_prefix = f"{prefix}.{key}" if prefix else key
+            collected.extend(_iter_urls_from_metadata(value, child_prefix))
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            collected.extend(_iter_urls_from_metadata(item, f"{prefix}[{idx}]"))
+    return collected
+
+
+class OAuthAuthHygieneRule:
+    """MCP-019: Audit OAuth 2.1 and HTTP auth hygiene for remote MCP servers."""
+
+    rule_id: str = "MCP-019"
+    title: str = "Insecure OAuth 2.1 / HTTP Auth Configuration"
+    default_severity: Severity = Severity.HIGH
+    category: RuleCategory = RuleCategory.CAPABILITIES
+    description: str = (
+        "Flags non-HTTPS OAuth metadata, issuer, authorization, or token endpoints on "
+        "non-loopback hosts, and sensitive auth parameters embedded in URL query strings."
+    )
+
+    def _check_url(
+        self,
+        url: str,
+        *,
+        target_type: str,
+        target_name: str,
+        field: str,
+        key_hint: str = "",
+    ) -> list[Finding]:
+        findings: list[Finding] = []
+        safe_url = sanitize_url_for_evidence(url)
+
+        if is_insecure_oauth_url(url, key_hint=key_hint):
+            findings.append(
+                redact_finding(
+                    Finding(
+                        rule_id=self.rule_id,
+                        title="Non-HTTPS OAuth 2.1 endpoint on non-loopback host",
+                        severity=Severity.HIGH,
+                        category=self.category,
+                        message=(
+                            f"Remote OAuth/auth endpoint in '{field}' uses plaintext http:// "
+                            "on a non-loopback host, exposing tokens and auth flows."
+                        ),
+                        evidence=safe_url[:200],
+                        remediation=(
+                            "Serve all OAuth 2.1 metadata, issuer, authorization, and token "
+                            "endpoints over HTTPS (TLS 1.2+)."
+                        ),
+                        location=FindingLocation(
+                            target_type=target_type,
+                            target_name=target_name,
+                            field=field,
+                        ),
+                        cwe="CWE-319",
+                    )
+                )
+            )
+
+        sensitive_params = find_sensitive_query_params(url)
+        if sensitive_params:
+            param_list = ", ".join(sensitive_params)
+            findings.append(
+                redact_finding(
+                    Finding(
+                        rule_id=self.rule_id,
+                        title="Sensitive auth parameter embedded in URL query string",
+                        severity=Severity.HIGH,
+                        category=self.category,
+                        message=(
+                            f"URL in '{field}' embeds sensitive auth parameter(s) ({param_list}) "
+                            "in the query string, risking credential leakage via logs and proxies."
+                        ),
+                        evidence=safe_url[:200],
+                        remediation=(
+                            "Remove credentials from URL query strings and pass OAuth 2.1 bearer "
+                            "tokens or API keys via Authorization HTTP headers instead."
+                        ),
+                        location=FindingLocation(
+                            target_type=target_type,
+                            target_name=target_name,
+                            field=field,
+                        ),
+                        cwe="CWE-598",
+                        metadata={"query_params": sensitive_params},
+                    )
+                )
+            )
+
+        return findings
+
+    def evaluate(
+        self,
+        snapshot: ServerSnapshot,
+        config: ScanConfig,
+    ) -> list[Finding]:
+        del config
+        findings: list[Finding] = []
+        server_name = snapshot.server_info.name or "server"
+
+        # 1. Inspect remote target URL if present.
+        if snapshot.target.lower().startswith(("http://", "https://")):
+            findings.extend(
+                self._check_url(
+                    snapshot.target,
+                    target_type="server",
+                    target_name=server_name,
+                    field="target",
+                )
+            )
+
+        # 2. Inspect OAuth/auth metadata in capabilities.experimental.
+        for field_path, url in _iter_urls_from_metadata(
+            snapshot.capabilities.experimental, "capabilities.experimental"
+        ):
+            findings.extend(
+                self._check_url(
+                    url,
+                    target_type="server",
+                    target_name=server_name,
+                    field=field_path,
+                    key_hint=field_path,
+                )
+            )
+
+        # 3. Inspect URLs in server instructions.
+        if snapshot.instructions:
+            for url in _HTTP_URL_RE.findall(snapshot.instructions):
+                findings.extend(
+                    self._check_url(
+                        url.rstrip(".,;"),
+                        target_type="server",
+                        target_name=server_name,
+                        field="instructions",
+                    )
+                )
+
+        # 4. Inspect resource URIs and resource descriptions.
+        for resource in snapshot.resources:
+            res_name = resource.name or sanitize_url_for_evidence(resource.uri)
+            if resource.uri.lower().startswith(("http://", "https://")):
+                findings.extend(
+                    self._check_url(
+                        resource.uri,
+                        target_type="resource",
+                        target_name=res_name,
+                        field="uri",
+                    )
+                )
+            if resource.description:
+                for url in _HTTP_URL_RE.findall(resource.description):
+                    findings.extend(
+                        self._check_url(
+                            url.rstrip(".,;"),
+                            target_type="resource",
+                            target_name=res_name,
+                            field="description",
                         )
                     )
 
