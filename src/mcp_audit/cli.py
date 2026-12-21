@@ -519,10 +519,10 @@ def diff(
 
 @app.command("scan-config")
 def scan_config(
-    path: Annotated[
-        Path | None,
+    paths: Annotated[
+        list[Path] | None,
         typer.Argument(
-            help="Path to an IDE/agent MCP config JSON file. Omit to auto-discover standard paths."
+            help="Path(s) to IDE MCP config JSON file(s). Omit to auto-discover standard paths."
         ),
     ] = None,
     fmt: Annotated[
@@ -560,11 +560,12 @@ def scan_config(
 
     threshold = _parse_fail_on(fail_on, default=cfg.fail_on)
 
-    if path is not None:
-        if not path.is_file():
-            _err_console.print(f"[red]Error:[/red] Config file not found: '{path}'")
-            raise typer.Exit(code=int(ExitCode.USAGE_ERROR))
-        target_paths = [path]
+    if paths:
+        for p in paths:
+            if not p.is_file():
+                _err_console.print(f"[red]Error:[/red] Config file not found: '{p}'")
+                raise typer.Exit(code=int(ExitCode.USAGE_ERROR))
+        target_paths = list(paths)
     else:
         target_paths = discover_ide_config_paths()
         if not target_paths:

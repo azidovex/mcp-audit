@@ -113,7 +113,7 @@ Run `mcp-audit` automatically on staged MCP config files or lockfile changes by 
 ```yaml
 repos:
   - repo: https://github.com/azidovex/mcp-audit
-    rev: v0.3.0
+    rev: v0.1.0
     hooks:
       - id: mcp-audit-scan-config
       - id: mcp-audit-diff

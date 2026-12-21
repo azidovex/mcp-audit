@@ -386,3 +386,25 @@ def test_cli_scan_batch_invalid_config_returns_usage_error(tmp_path: Path) -> No
     bad_json.write_text("{not json", encoding="utf-8")
     res_bad = runner.invoke(app, ["scan-batch", str(bad_json)])
     assert res_bad.exit_code == int(ExitCode.USAGE_ERROR)
+
+
+def test_cli_scan_config_multiple_paths(tmp_path: Path) -> None:
+    """scan-config accepts multiple JSON config paths (required by pre-commit hooks)."""
+    cfg1 = tmp_path / "one.json"
+    cfg1.write_text(
+        json.dumps({"mcpServers": {"s1": {"command": "npx", "args": ["-y", "@org/tool"]}}}),
+        encoding="utf-8",
+    )
+    cfg2 = tmp_path / "two.json"
+    cfg2.write_text(
+        json.dumps({"mcpServers": {"s2": {"url": "http://remote.example.com/mcp"}}}),
+        encoding="utf-8",
+    )
+    res = runner.invoke(
+        app,
+        ["scan-config", str(cfg1), str(cfg2), "--format", "json", "--fail-on", "high"],
+    )
+    assert res.exit_code == int(ExitCode.FINDINGS), res.stdout
+    data = json.loads(res.stdout)
+    targets = {f["location"]["target_name"] for f in data["findings"]}
+    assert {"s1", "s2"}.issubset(targets)

@@ -197,8 +197,7 @@ def scan_snapshot(
         started_at=started_at,
         finished_at=finished_at,
     )
-    if cfg.redact_secrets:
-        result = redact_scan_result(result)
+    result = redact_scan_result(result)
     result.compute_summary(duration_ms=duration_ms)
     return result
 
@@ -546,8 +545,7 @@ async def scan_batch(
         started_at=started_at,
         finished_at=finished_at,
     )
-    if cfg.redact_secrets:
-        result = redact_scan_result(result)
+    result = redact_scan_result(result)
     result.compute_summary(duration_ms=duration_ms)
     result.summary = result.summary.model_copy(
         update={
