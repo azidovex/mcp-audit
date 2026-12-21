@@ -1,0 +1,16 @@
+- id: mcp-audit-scan-config
+  name: mcp-audit scan-config
+  description: Audit staged IDE and agent MCP client configuration files for security issues.
+  entry: mcp-audit scan-config
+  language: python
+  types: [json]
+  files: '(^|/)(claude_desktop_config|mcp_config|mcp)\.json$'
+
+- id: mcp-audit-diff
+  name: mcp-audit diff
+  description: Verify an MCP server has not drifted from its committed .mcp-audit-lock.json.
+  entry: mcp-audit diff
+  language: python
+  pass_filenames: false
+  always_run: false
+  files: '(^|/)\.mcp-audit-lock\.json$'

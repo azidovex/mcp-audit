@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
-from typing import TYPE_CHECKING
+import tomllib
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 from mcp_audit.cli import app
 from mcp_audit.models import ExitCode
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 runner = CliRunner()
 
@@ -195,3 +194,45 @@ class TestCLIScanLockDiffAndConfig:
         res_empty = runner.invoke(app, ["scan-config", "--format", "json"])
         assert res_empty.exit_code == int(ExitCode.OK)
         assert json.loads(res_empty.stdout)["summary"]["total_findings"] == 0
+
+    def test_pre_commit_hooks_yaml_schema(self) -> None:
+        repo_root = Path(__file__).resolve().parents[1]
+        hooks_path = repo_root / ".pre-commit-hooks.yaml"
+        assert hooks_path.is_file(), ".pre-commit-hooks.yaml must exist at repository root"
+
+        pyproject = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
+        cli_scripts = set(pyproject["project"]["scripts"].keys())
+
+        # Parse simple top-level YAML list of hook mappings without requiring optional PyYAML
+        hooks: list[dict[str, str]] = []
+        current: dict[str, str] | None = None
+        for raw_line in hooks_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("- "):
+                if current is not None:
+                    hooks.append(current)
+                current = {}
+                line = line[2:].strip()
+            assert current is not None
+            key, sep, val = line.partition(":")
+            assert sep == ":", f"Expected key: value line, got: {raw_line!r}"
+            current[key.strip()] = val.strip().strip("'\"")
+        if current is not None:
+            hooks.append(current)
+
+        hooks_by_id = {h["id"]: h for h in hooks}
+        assert {"mcp-audit-scan-config", "mcp-audit-diff"}.issubset(hooks_by_id.keys())
+
+        for hook_id in ("mcp-audit-scan-config", "mcp-audit-diff"):
+            hook = hooks_by_id[hook_id]
+            for required_key in ("id", "name", "entry", "language"):
+                assert hook.get(required_key), f"Hook {hook_id} missing {required_key}"
+            assert hook["language"] == "python"
+            entry_bin = hook["entry"].split()[0]
+            assert entry_bin in cli_scripts, f"Hook {hook_id} entry {entry_bin!r} not in scripts"
+            if "files" in hook:
+                re.compile(hook["files"])
+
+        assert "json" in hooks_by_id["mcp-audit-scan-config"].get("types", "")
