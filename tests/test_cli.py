@@ -298,3 +298,91 @@ rules:
         ],
     )
     assert res.exit_code == 2
+
+
+def test_cli_scan_batch_multi_server_and_partial_failure(
+    tmp_path: Path,
+    safe_server_path: Path,
+    vulnerable_server_path: Path,
+) -> None:
+    """scan-batch scans multiple servers, survives partial failures, and attributes findings."""
+    batch_cfg = tmp_path / "workspace-mcp.json"
+    batch_cfg.write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "safe-srv": {
+                        "command": sys.executable,
+                        "args": [str(safe_server_path)],
+                    },
+                    "broken-srv": {
+                        "command": "nonexistent_mcp_binary_xyz_99999",
+                        "args": [],
+                    },
+                    "remote-unreachable": {
+                        "url": "http://127.0.0.1:1/sse",
+                        "type": "sse",
+                        "headers": {"X-Test": "1"},
+                    },
+                    "empty-entry": {},
+                    "vuln-srv": {
+                        "command": sys.executable,
+                        "args": [str(vulnerable_server_path)],
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    res_json = runner.invoke(
+        app,
+        [
+            "scan-batch",
+            str(batch_cfg),
+            "--format",
+            "json",
+            "--fail-on",
+            "high",
+            "--timeout",
+            "5",
+            "--ignore-rule",
+            "MCP-007",
+        ],
+    )
+    assert res_json.exit_code == int(ExitCode.FINDINGS), res_json.stdout
+    data = json.loads(res_json.stdout)
+    findings = data["findings"]
+    # Partial failure recorded cleanly for broken-srv while vuln-srv still scanned
+    assert any(
+        f["metadata"].get("server_name") == "broken-srv" and f["metadata"].get("batch_error")
+        for f in findings
+    )
+    assert any(
+        f["metadata"].get("server_name") == "vuln-srv" and f["rule_id"] == "MCP-001"
+        for f in findings
+    )
+    assert data["summary"]["tools_scanned"] >= 2
+
+    # Verify table, sarif, and markdown formats also render cleanly
+    for fmt_name in ("table", "sarif", "markdown"):
+        res_fmt = runner.invoke(
+            app,
+            ["scan-batch", str(batch_cfg), "--format", fmt_name, "--fail-on", "none"],
+        )
+        assert res_fmt.exit_code == int(ExitCode.OK), f"{fmt_name}: {res_fmt.stdout}"
+        if fmt_name == "table":
+            assert "MCP-001" in res_fmt.stdout
+        else:
+            assert "vuln-srv" in res_fmt.stdout
+
+
+def test_cli_scan_batch_invalid_config_returns_usage_error(tmp_path: Path) -> None:
+    """scan-batch returns USAGE_ERROR (2) for missing or malformed JSON config files."""
+    res_missing = runner.invoke(app, ["scan-batch", str(tmp_path / "missing.json")])
+    assert res_missing.exit_code == int(ExitCode.USAGE_ERROR)
+
+    bad_json = tmp_path / "bad.json"
+    bad_json.write_text("{not json", encoding="utf-8")
+    res_bad = runner.invoke(app, ["scan-batch", str(bad_json)])
+    assert res_bad.exit_code == int(ExitCode.USAGE_ERROR)

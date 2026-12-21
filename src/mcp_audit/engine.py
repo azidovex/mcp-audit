@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 import tomllib
 from datetime import UTC, datetime
@@ -12,7 +13,7 @@ from urllib.parse import urlsplit
 from pydantic import ValidationError
 
 from mcp_audit import __version__
-from mcp_audit.client import MCPClient
+from mcp_audit.client import MCPClient, MCPError
 from mcp_audit.fuzzer import Fuzzer
 from mcp_audit.lockfile import (
     create_lockfile,
@@ -23,11 +24,14 @@ from mcp_audit.lockfile import (
 from mcp_audit.models import (
     DiffResult,
     Finding,
+    FindingLocation,
     FuzzCaseResult,
     Lockfile,
+    RuleCategory,
     ScanConfig,
     ScanResult,
     ServerSnapshot,
+    Severity,
     TransportType,
 )
 from mcp_audit.redaction import redact_diff_result, redact_scan_result, redact_text
@@ -35,9 +39,10 @@ from mcp_audit.rules import (
     RuleRegistry,
     audit_config_file,
     build_default_registry,
+    extract_server_entries,
     load_custom_rules_file,
 )
-from mcp_audit.transports import HttpTransport, StdioTransport, Transport
+from mcp_audit.transports import HttpTransport, StdioTransport, Transport, TransportError
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -390,3 +395,166 @@ async def diff_lock(
     filtered_findings = apply_config_filters(diff.findings, cfg)
     diff = diff.model_copy(update={"findings": filtered_findings})
     return redact_diff_result(diff)
+
+
+def _parse_batch_server_entry(
+    server_name: str,
+    entry: dict[str, object],
+) -> tuple[str | list[str], TransportType | None, dict[str, str] | None, dict[str, str] | None]:
+    """Extract transport target, type, env, and headers from one MCP config server entry."""
+    raw_cmd = entry.get("command")
+    if isinstance(raw_cmd, str) and raw_cmd.strip():
+        raw_args = entry.get("args")
+        args = [str(a) for a in raw_args] if isinstance(raw_args, list) else []
+        raw_env = entry.get("env")
+        env_map: dict[str, str] | None = None
+        if isinstance(raw_env, dict):
+            env_map = {str(k): str(v) for k, v in raw_env.items() if isinstance(k, str)}
+        return [raw_cmd, *args], TransportType.STDIO, env_map, None
+
+    for key in ("url", "serverUrl", "httpUrl", "endpoint"):
+        raw_url = entry.get(key)
+        if isinstance(raw_url, str) and raw_url.strip():
+            url_str = raw_url.strip()
+            explicit_type = entry.get("type")
+            transport_type: TransportType | None = None
+            if isinstance(explicit_type, str) and explicit_type.strip().lower() == "sse":
+                transport_type = TransportType.SSE
+            raw_headers = entry.get("headers")
+            header_map: dict[str, str] | None = None
+            if isinstance(raw_headers, dict):
+                header_map = {str(k): str(v) for k, v in raw_headers.items() if isinstance(k, str)}
+            return url_str, transport_type, None, header_map
+
+    raise ValueError(
+        f"Server entry '{server_name}' defines neither a stdio 'command' nor a remote 'url'."
+    )
+
+
+def _load_batch_config(config_path: str | Path) -> tuple[Path, dict[str, dict[str, object]]]:
+    """Read and parse a multi-server MCP JSON configuration file synchronously."""
+    cfg_path = Path(config_path)
+    if not cfg_path.is_file():
+        raise FileNotFoundError(f"MCP config file not found: '{cfg_path}'")
+    raw_text = cfg_path.read_text(encoding="utf-8")
+    try:
+        parsed = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid JSON in MCP config file '{cfg_path}': {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError(f"Expected JSON object at root of '{cfg_path}'.")
+    return cfg_path, extract_server_entries(parsed)
+
+
+async def scan_batch(
+    config_path: str | Path,
+    *,
+    config: ScanConfig | None = None,
+    registry: RuleRegistry | None = None,
+) -> ScanResult:
+    """Discover and scan every MCP server declared in an IDE/workspace JSON config file.
+
+    Each server is scanned in isolation with the same transport hardening as ``scan_server``.
+    If an individual server fails to start, times out, or returns a protocol error, the error
+    is recorded as a finding and remaining servers continue to be scanned.
+    """
+    cfg = config if config is not None else ScanConfig()
+    cfg_path, servers = _load_batch_config(config_path)
+    started_at = datetime.now(UTC)
+    t0 = time.perf_counter()
+
+    aggregated_findings: list[Finding] = []
+    aggregated_fuzz: list[FuzzCaseResult] = []
+    tools_total = 0
+    resources_total = 0
+    prompts_total = 0
+    fuzz_total = 0
+
+    for server_name, entry in servers.items():
+        try:
+            target_val, transport_type, entry_env, entry_headers = _parse_batch_server_entry(
+                server_name, entry
+            )
+            server_result = await scan_server(
+                target_val,
+                transport=transport_type,
+                config=cfg,
+                env=entry_env,
+                headers=entry_headers,
+                registry=registry,
+            )
+            tools_total += server_result.summary.tools_scanned
+            resources_total += server_result.summary.resources_scanned
+            prompts_total += server_result.summary.prompts_scanned
+            fuzz_total += server_result.summary.fuzz_cases_run
+            aggregated_fuzz.extend(server_result.fuzz_results)
+
+            for finding in server_result.findings:
+                attributed_location = finding.location.model_copy(
+                    update={
+                        "target_name": f"{server_name}:{finding.location.target_name}",
+                        "file_path": str(cfg_path),
+                    }
+                )
+                attributed_meta = {**finding.metadata, "server_name": server_name}
+                aggregated_findings.append(
+                    finding.model_copy(
+                        update={
+                            "message": f"[{server_name}] {finding.message}",
+                            "location": attributed_location,
+                            "metadata": attributed_meta,
+                        }
+                    )
+                )
+        except (TransportError, MCPError, OSError, ValueError, TimeoutError) as exc:
+            aggregated_findings.append(
+                Finding(
+                    rule_id="MCP-009",
+                    title=f"Batch scan failed for server '{server_name}'",
+                    severity=Severity.INFO,
+                    category=RuleCategory.CAPABILITIES,
+                    message=(
+                        f"Failed to scan MCP server '{server_name}' from '{cfg_path}': "
+                        f"{redact_text(str(exc))}"
+                    ),
+                    evidence=redact_text(str(exc))[:200],
+                    remediation=(
+                        "Verify the server command/URL, timeout, and network configuration "
+                        "for this entry."
+                    ),
+                    location=FindingLocation(
+                        target_type="server",
+                        target_name=server_name,
+                        field="batch_scan",
+                        file_path=str(cfg_path),
+                    ),
+                    cwe="CWE-754",
+                    metadata={"server_name": server_name, "batch_error": True},
+                )
+            )
+
+    finished_at = datetime.now(UTC)
+    duration_ms = (time.perf_counter() - t0) * 1000.0
+
+    result = ScanResult(
+        mcp_audit_version=__version__,
+        target=redact_text(f"batch:{cfg_path} ({len(servers)} servers)"),
+        transport=None,
+        snapshot=None,
+        findings=aggregated_findings,
+        fuzz_results=aggregated_fuzz,
+        started_at=started_at,
+        finished_at=finished_at,
+    )
+    if cfg.redact_secrets:
+        result = redact_scan_result(result)
+    result.compute_summary(duration_ms=duration_ms)
+    result.summary = result.summary.model_copy(
+        update={
+            "tools_scanned": tools_total,
+            "resources_scanned": resources_total,
+            "prompts_scanned": prompts_total,
+            "fuzz_cases_run": fuzz_total,
+        }
+    )
+    return result

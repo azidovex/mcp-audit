@@ -17,6 +17,7 @@ from mcp_audit.engine import (
     create_lock,
     diff_lock,
     load_scan_config,
+    scan_batch,
     scan_config_paths,
     scan_server,
 )
@@ -639,4 +640,106 @@ def rules() -> None:
             rule_meta.title,
         )
     _out_console.print(table)
+    raise typer.Exit(code=int(ExitCode.OK))
+
+
+@app.command("scan-batch")
+def scan_batch_cmd(
+    config_file: Annotated[
+        Path,
+        typer.Argument(help="Path to multi-server IDE/workspace MCP JSON config file."),
+    ],
+    fuzz: Annotated[
+        bool,
+        typer.Option("--fuzz", help="Enable opt-in active schema-driven fuzzing per server."),
+    ] = False,
+    max_fuzz_cases: Annotated[
+        int | None,
+        typer.Option("--max-fuzz-cases", min=1, max=500, help="Max fuzz cases per tool."),
+    ] = None,
+    allow_destructive: Annotated[
+        bool,
+        typer.Option("--allow-destructive", help="Allow fuzzing tools with destructiveHint=true."),
+    ] = False,
+    fail_on: Annotated[
+        str | None,
+        typer.Option(
+            "--fail-on",
+            help="Minimum severity to fail: critical, high, medium, low, info, or none.",
+        ),
+    ] = None,
+    fmt: Annotated[
+        str,
+        typer.Option(
+            "--format",
+            "-f",
+            help="Output format: table, json, sarif, junit, html, or markdown.",
+        ),
+    ] = "table",
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Write report to a file instead of stdout."),
+    ] = None,
+    timeout: Annotated[
+        float | None,
+        typer.Option("--timeout", min=0.1, max=600.0, help="Per-server timeout in seconds."),
+    ] = None,
+    allow_private_ips: Annotated[
+        bool | None,
+        typer.Option(
+            "--allow-private-ips/--no-allow-private-ips",
+            help="Allow HTTP connections to private/loopback IP addresses.",
+        ),
+    ] = None,
+    config_path: Annotated[
+        Path | None,
+        typer.Option("--config", "-c", help="Path to .mcp-audit.toml configuration file."),
+    ] = None,
+    ignore_rule: Annotated[
+        list[str] | None,
+        typer.Option("--ignore-rule", help="Rule ID to suppress (repeatable)."),
+    ] = None,
+) -> None:
+    """Scan all MCP servers declared in a multi-server JSON configuration file."""
+    resolved_fmt = _validate_format(fmt)
+
+    try:
+        cfg = load_scan_config(config_path)
+    except (FileNotFoundError, ValueError) as exc:
+        _err_console.print(f"[red]Configuration error:[/red] {exc}")
+        raise typer.Exit(code=int(ExitCode.USAGE_ERROR)) from None
+
+    threshold = _parse_fail_on(fail_on, default=cfg.fail_on)
+
+    updates: dict[str, object] = {}
+    if fuzz:
+        updates["active_fuzz"] = True
+    if max_fuzz_cases is not None:
+        updates["fuzz_max_cases_per_tool"] = max_fuzz_cases
+    if allow_destructive:
+        updates["fuzz_allow_destructive"] = True
+    if timeout is not None:
+        updates["timeout_seconds"] = timeout
+        updates["fuzz_timeout_seconds"] = min(timeout, cfg.fuzz_timeout_seconds)
+    if allow_private_ips is not None:
+        updates["allow_private_ips"] = allow_private_ips
+    if ignore_rule:
+        merged_ignored = list(
+            dict.fromkeys([*cfg.ignored_rules, *(r.upper() for r in ignore_rule)])
+        )
+        updates["ignored_rules"] = merged_ignored
+
+    if updates:
+        cfg = cfg.model_copy(update=updates)
+
+    try:
+        result = asyncio.run(scan_batch(config_file, config=cfg))
+    except (FileNotFoundError, ValueError) as exc:
+        _err_console.print(f"[red]Batch config error:[/red] {exc}")
+        raise typer.Exit(code=int(ExitCode.USAGE_ERROR)) from None
+
+    _emit_scan_result(result, fmt=resolved_fmt, output=output, fail_on=threshold)
+
+    if threshold is not None and result.should_fail(threshold):
+        raise typer.Exit(code=int(ExitCode.FINDINGS))
     raise typer.Exit(code=int(ExitCode.OK))
