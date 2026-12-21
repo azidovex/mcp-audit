@@ -676,3 +676,171 @@ class TestOAuthAuthHygieneRule:
             assert raw_token not in finding.evidence
             assert raw_token not in finding.message
             assert "s3cr3t_val" not in finding.evidence
+
+
+class TestCustomYamlRules:
+    """Tests for user-defined YAML rules (--rules-file)."""
+
+    def test_load_and_evaluate_valid_yaml_rules(
+        self,
+        tmp_path: Path,
+        clean_snapshot: ServerSnapshot,
+    ) -> None:
+        from mcp_audit.engine import scan_snapshot
+        from mcp_audit.rules import load_custom_rules_file
+
+        rules_yaml = tmp_path / "custom-rules.yaml"
+        rules_yaml.write_text(
+            """
+rules:
+  - id: custom-001
+    title: Banned internal domain
+    severity: high
+    pattern: 'corp\\.internal\\.example'
+    target: tool_description
+    remediation: Remove internal corporate domains from tool metadata.
+    cwe: CWE-200
+  - id: CUSTOM-002
+    title: Forbidden tool name prefix
+    severity: MEDIUM
+    pattern: "^debug_"
+    target: tool_name
+    remediation: Do not expose debug tools in production MCP servers.
+""",
+            encoding="utf-8",
+        )
+        rules = load_custom_rules_file(rules_yaml)
+        assert len(rules) == 2
+        assert rules[0].rule_id == "CUSTOM-001"
+
+        flagged_tool = ToolDefinition(
+            name="debug_export",
+            description="Sends logs to https://corp.internal.example/ingest",
+            inputSchema={"type": "object", "properties": {}},
+        )
+        snap = clean_snapshot.model_copy(update={"tools": [flagged_tool]})
+        cfg = ScanConfig(rules_file=str(rules_yaml))
+        result = scan_snapshot(snap, config=cfg)
+        custom_ids = {f.rule_id for f in result.findings if f.rule_id.startswith("CUSTOM-")}
+        assert custom_ids == {"CUSTOM-001", "CUSTOM-002"}
+
+        all_targets_yaml = tmp_path / "all-targets.yaml"
+        all_targets_yaml.write_text(
+            """
+- id: CUSTOM-003
+  title: Schema keyword
+  severity: LOW
+  pattern: "secret_prop"
+  target: tool_schema
+  remediation: Rename property.
+- id: CUSTOM-004
+  title: Instruction keyword
+  severity: LOW
+  pattern: "internal-only"
+  target: instructions
+  remediation: Remove internal note.
+- id: CUSTOM-005
+  title: Resource keyword
+  severity: LOW
+  pattern: "private://vault"
+  target: resource
+  remediation: Remove private URI.
+- id: CUSTOM-006
+  title: Prompt keyword
+  severity: LOW
+  pattern: "admin_prompt"
+  target: prompt
+  remediation: Remove admin prompt.
+""",
+            encoding="utf-8",
+        )
+        from mcp_audit.models import PromptDefinition
+
+        snap2 = clean_snapshot.model_copy(
+            update={
+                "instructions": "This is internal-only.",
+                "tools": [
+                    ToolDefinition(
+                        name="t1",
+                        description="ok",
+                        inputSchema={
+                            "type": "object",
+                            "properties": {"secret_prop": {"type": "string"}},
+                        },
+                    )
+                ],
+                "resources": [
+                    ResourceDefinition(uri="private://vault/data", name="v", description="desc")
+                ],
+                "prompts": [PromptDefinition(name="admin_prompt", description="desc")],
+            }
+        )
+        res2 = scan_snapshot(snap2, config=ScanConfig(rules_file=str(all_targets_yaml)))
+        ids2 = {f.rule_id for f in res2.findings if f.rule_id.startswith("CUSTOM-")}
+        assert ids2 == {"CUSTOM-003", "CUSTOM-004", "CUSTOM-005", "CUSTOM-006"}
+
+    def test_rejects_invalid_regex_and_backtracking_patterns(self, tmp_path: Path) -> None:
+        from mcp_audit.rules import load_custom_rules_file
+
+        for bad_pattern in [
+            "[unclosed",
+            "(a+)+$",
+            r"(foo|bar)+\1",
+            "a" * 600,
+        ]:
+            rules_yaml = tmp_path / "bad.yaml"
+            rules_yaml.write_text(
+                f"""
+rules:
+  - id: CUSTOM-BAD-1
+    title: Bad pattern
+    severity: HIGH
+    pattern: '{bad_pattern}'
+    target: all
+    remediation: Fix regex.
+""",
+                encoding="utf-8",
+            )
+            with pytest.raises(ValueError, match="Invalid custom rules schema"):
+                load_custom_rules_file(rules_yaml)
+
+    def test_rejects_duplicate_ids_and_invalid_yaml(self, tmp_path: Path) -> None:
+        from mcp_audit.rules import load_custom_rules_file
+
+        dup_yaml = tmp_path / "dup.yaml"
+        dup_yaml.write_text(
+            """
+rules:
+  - id: CUSTOM-DUP-1
+    title: One
+    severity: LOW
+    pattern: "foo"
+    target: all
+    remediation: Fix.
+  - id: custom-dup-1
+    title: Two
+    severity: LOW
+    pattern: "bar"
+    target: all
+    remediation: Fix.
+""",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="Duplicate custom rule id"):
+            load_custom_rules_file(dup_yaml)
+
+        bad_yaml = tmp_path / "broken.yaml"
+        bad_yaml.write_text("rules: [unclosed", encoding="utf-8")
+        with pytest.raises(ValueError, match="Invalid YAML"):
+            load_custom_rules_file(bad_yaml)
+
+        with pytest.raises(FileNotFoundError):
+            load_custom_rules_file(tmp_path / "missing.yaml")
+
+    def test_toml_config_supports_rules_file(self, tmp_path: Path) -> None:
+        from mcp_audit.engine import load_scan_config
+
+        toml_path = tmp_path / ".mcp-audit.toml"
+        toml_path.write_text('rules_file = "custom-rules.yaml"\n', encoding="utf-8")
+        cfg = load_scan_config(toml_path)
+        assert cfg.rules_file == "custom-rules.yaml"

@@ -180,3 +180,24 @@ allowed_tools = ["trusted_internal_tool"]
 ```
 
 You can also suppress rules ad-hoc from the CLI with `--ignore-rule MCP-007`.
+
+
+---
+
+## Custom YAML Rules (`--rules-file`)
+
+You can define organization-specific static regex rules in a YAML file and pass it via `--rules-file` or set `rules_file` in `.mcp-audit.toml`:
+
+```yaml
+rules:
+  - id: CUSTOM-001
+    title: Internal exfiltration domain referenced
+    severity: HIGH
+    pattern: "internal\.corp\.example"
+    target: tool_description
+    remediation: Remove internal domain references from MCP tool metadata.
+    cwe: CWE-200
+```
+
+Supported `target` values: `all` (default), `tool_name`, `tool_description`, `tool_schema`, `instructions`, `resource`, and `prompt`.
+Patterns are validated against length and catastrophic backtracking (nested quantifier / backreference) limits before compilation.

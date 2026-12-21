@@ -31,7 +31,12 @@ from mcp_audit.models import (
     TransportType,
 )
 from mcp_audit.redaction import redact_diff_result, redact_scan_result, redact_text
-from mcp_audit.rules import RuleRegistry, audit_config_file, build_default_registry
+from mcp_audit.rules import (
+    RuleRegistry,
+    audit_config_file,
+    build_default_registry,
+    load_custom_rules_file,
+)
 from mcp_audit.transports import HttpTransport, StdioTransport, Transport
 
 if TYPE_CHECKING:
@@ -147,6 +152,20 @@ def apply_config_filters(
     return filtered
 
 
+def _resolve_rule_registry(
+    config: ScanConfig,
+    registry: RuleRegistry | None,
+) -> RuleRegistry:
+    """Build or reuse a ``RuleRegistry`` and attach custom YAML rules if configured."""
+    if registry is not None:
+        return registry
+    rule_registry = build_default_registry()
+    if config.rules_file is not None:
+        for custom_rule in load_custom_rules_file(config.rules_file):
+            rule_registry.register(custom_rule)
+    return rule_registry
+
+
 def scan_snapshot(
     snapshot: ServerSnapshot,
     *,
@@ -155,7 +174,7 @@ def scan_snapshot(
 ) -> ScanResult:
     """Run static security rules against an already-collected ``ServerSnapshot``."""
     cfg = config if config is not None else ScanConfig()
-    rule_registry = registry if registry is not None else build_default_registry()
+    rule_registry = _resolve_rule_registry(cfg, registry)
 
     started_at = datetime.now(UTC)
     t0 = time.perf_counter()
@@ -192,7 +211,7 @@ async def scan_server(
 ) -> ScanResult:
     """Connect to a live MCP server, run static rules, optional fuzzing, and optional lock diff."""
     cfg = config if config is not None else ScanConfig()
-    rule_registry = registry if registry is not None else build_default_registry()
+    rule_registry = _resolve_rule_registry(cfg, registry)
 
     started_at = datetime.now(UTC)
     t0 = time.perf_counter()
