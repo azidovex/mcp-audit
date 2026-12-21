@@ -24,7 +24,7 @@ class TestCLIBasicAndInit:
     def test_version_and_rules_commands(self) -> None:
         res_ver = runner.invoke(app, ["--version"])
         assert res_ver.exit_code == int(ExitCode.OK)
-        assert "mcp-audit 0.1.0" in res_ver.stdout
+        assert "mcp-audit 0.2.0" in res_ver.stdout
 
         res_rules = runner.invoke(app, ["rules"])
         assert res_rules.exit_code == int(ExitCode.OK)

@@ -96,7 +96,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Run mcp-audit
-        uses: azidovex/mcp-audit@v0.1.0
+        uses: azidovex/mcp-audit@v0.2.0
         with:
           mode: scan
           target: "python3 -m my_mcp_server"

@@ -27,7 +27,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Run mcp-audit
-        uses: azidovex/mcp-audit@v0.1.0
+        uses: azidovex/mcp-audit@v0.2.0
         with:
           mode: scan
           target: "python3 -m my_mcp_server"
@@ -43,7 +43,7 @@ Gate pull requests or scheduled nightly checks against your committed `.mcp-audi
 
 ```yaml
       - name: Verify MCP server against lockfile
-        uses: azidovex/mcp-audit@v0.1.0
+        uses: azidovex/mcp-audit@v0.2.0
         with:
           mode: diff
           target: "python3 -m my_mcp_server"
@@ -56,7 +56,7 @@ Check committed `.cursor/mcp.json` or `mcp.json` files for hardcoded secrets, un
 
 ```yaml
       - name: Audit MCP client config
-        uses: azidovex/mcp-audit@v0.1.0
+        uses: azidovex/mcp-audit@v0.2.0
         with:
           mode: scan-config
           target: "examples/sample_config.json"
@@ -84,7 +84,7 @@ Check committed `.cursor/mcp.json` or `mcp.json` files for hardcoded secrets, un
 | `allow-private-ips` | `"false"` | Allow HTTP connections to private/loopback IP addresses (`"true"`/`"false"`). |
 | `comment-pr` | `"false"` | Post or update a pull request comment with a Markdown findings table (`"true"`/`"false"`). |
 | `python-version` | `"3.12"` | Python version to install via `uv`. |
-| `mcp-audit-version` | `""` | Optional `mcp-server-scanner` PyPI version specifier (e.g. `==0.1.0`). |
+| `mcp-audit-version` | `""` | Optional `mcp-server-scanner` PyPI version specifier (e.g. `==0.2.0`). |
 
 ## Action Outputs
 
@@ -113,7 +113,7 @@ Run `mcp-audit` automatically on staged MCP config files or lockfile changes by 
 ```yaml
 repos:
   - repo: https://github.com/azidovex/mcp-audit
-    rev: v0.1.0
+    rev: v0.2.0
     hooks:
       - id: mcp-audit-scan-config
       - id: mcp-audit-diff
