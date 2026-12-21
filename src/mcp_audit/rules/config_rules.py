@@ -1,4 +1,4 @@
-"""IDE and MCP client configuration auditor (MCP-011..MCP-015).
+"""IDE and MCP client configuration auditor (MCP-011..MCP-015, MCP-019).
 
 Supports Claude Desktop, Cursor, VS Code, Windsurf, Gemini CLI, Zed, and Continue
 JSON formats (``mcpServers``, ``servers``, ``mcp.servers``, and ``context_servers``).
@@ -24,6 +24,11 @@ from mcp_audit.redaction import (
     is_secret_key_name,
     redact_finding,
     redact_text,
+)
+from mcp_audit.rules.protocol_rules import (
+    find_sensitive_query_params,
+    is_insecure_oauth_url,
+    sanitize_url_for_evidence,
 )
 
 _LOCALHOST_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -565,6 +570,146 @@ def _check_config_secrets(
     return findings
 
 
+_OAUTH_CONFIG_KEYS: tuple[str, ...] = (
+    "oauth",
+    "oauth2",
+    "auth",
+    "issuer",
+    "tokenUrl",
+    "token_url",
+    "token_endpoint",
+    "authorizationUrl",
+    "authorization_url",
+    "authorization_endpoint",
+    "metadataUrl",
+    "metadata_url",
+    "oauthMetadataUrl",
+    "jwksUri",
+    "jwks_uri",
+)
+
+
+def _iter_config_urls(obj: Any, prefix: str) -> list[tuple[str, str]]:
+    """Collect ``(field_path, url)`` pairs from nested OAuth/auth config entries."""
+    items: list[tuple[str, str]] = []
+    if isinstance(obj, str) and obj.strip().lower().startswith(("http://", "https://")):
+        items.append((prefix, obj.strip()))
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(k, str):
+                items.extend(_iter_config_urls(v, f"{prefix}.{k}"))
+    elif isinstance(obj, list):
+        for idx, v in enumerate(obj):
+            items.extend(_iter_config_urls(v, f"{prefix}[{idx}]"))
+    return items
+
+
+def _check_oauth_and_auth_hygiene(
+    server_name: str,
+    cfg: dict[str, Any],
+    file_path: str | None,
+) -> list[Finding]:
+    """MCP-019: Check remote server URLs and OAuth config fields for auth hygiene issues."""
+    findings: list[Finding] = []
+
+    # 1. Check remote server URLs for sensitive auth query parameters.
+    for key in ("url", "serverUrl", "httpUrl", "endpoint"):
+        raw_url = cfg.get(key)
+        if not isinstance(raw_url, str):
+            continue
+        sensitive_params = find_sensitive_query_params(raw_url)
+        if sensitive_params:
+            safe_url = sanitize_url_for_evidence(raw_url)
+            param_list = ", ".join(sensitive_params)
+            findings.append(
+                Finding(
+                    rule_id="MCP-019",
+                    title="Sensitive auth parameter embedded in MCP server URL query string",
+                    severity=Severity.HIGH,
+                    category=RuleCategory.CONFIG,
+                    message=(
+                        f"MCP server '{server_name}' embeds sensitive auth parameter(s) "
+                        f"({param_list}) in '{key}' query string."
+                    ),
+                    evidence=safe_url[:200],
+                    remediation=(
+                        "Remove auth credentials from URL query strings and configure OAuth 2.1 "
+                        "or Authorization headers using environment variable references."
+                    ),
+                    location=FindingLocation(
+                        target_type="config",
+                        target_name=server_name,
+                        field=key,
+                        file_path=file_path,
+                    ),
+                    cwe="CWE-598",
+                    metadata={"query_params": sensitive_params},
+                )
+            )
+
+    # 2. Check OAuth / auth config blocks and endpoint keys.
+    for oauth_key in _OAUTH_CONFIG_KEYS:
+        if oauth_key not in cfg:
+            continue
+        for field_path, url_val in _iter_config_urls(cfg[oauth_key], oauth_key):
+            safe_url = sanitize_url_for_evidence(url_val)
+            if is_insecure_oauth_url(url_val, key_hint=field_path):
+                findings.append(
+                    Finding(
+                        rule_id="MCP-019",
+                        title="Non-HTTPS OAuth 2.1 endpoint in client MCP config",
+                        severity=Severity.HIGH,
+                        category=RuleCategory.CONFIG,
+                        message=(
+                            f"MCP server '{server_name}' configures plaintext http:// OAuth "
+                            f"endpoint in '{field_path}' on a non-loopback host."
+                        ),
+                        evidence=safe_url[:200],
+                        remediation=(
+                            "Use HTTPS for all remote OAuth metadata, issuer, authorization, "
+                            "and token endpoints."
+                        ),
+                        location=FindingLocation(
+                            target_type="config",
+                            target_name=server_name,
+                            field=field_path,
+                            file_path=file_path,
+                        ),
+                        cwe="CWE-319",
+                    )
+                )
+            sensitive_params = find_sensitive_query_params(url_val)
+            if sensitive_params:
+                param_list = ", ".join(sensitive_params)
+                findings.append(
+                    Finding(
+                        rule_id="MCP-019",
+                        title="Sensitive auth parameter embedded in OAuth URL query string",
+                        severity=Severity.HIGH,
+                        category=RuleCategory.CONFIG,
+                        message=(
+                            f"MCP server '{server_name}' embeds sensitive auth parameter(s) "
+                            f"({param_list}) in '{field_path}' query string."
+                        ),
+                        evidence=safe_url[:200],
+                        remediation=(
+                            "Remove credentials from OAuth URL query strings and pass them "
+                            "via HTTP headers or request body per OAuth 2.1."
+                        ),
+                        location=FindingLocation(
+                            target_type="config",
+                            target_name=server_name,
+                            field=field_path,
+                            file_path=file_path,
+                        ),
+                        cwe="CWE-598",
+                        metadata={"query_params": sensitive_params},
+                    )
+                )
+
+    return findings
+
+
 def audit_config_data(
     data: dict[str, Any],
     *,
@@ -587,6 +732,7 @@ def audit_config_data(
             findings.extend(_check_shell_wrapper(server_name, command, args, file_path))
         findings.extend(_check_http_url(server_name, cfg, file_path))
         findings.extend(_check_unsafe_flags_and_env(server_name, args, env, file_path))
+        findings.extend(_check_oauth_and_auth_hygiene(server_name, cfg, file_path))
 
     return [redact_finding(f) for f in findings]
 

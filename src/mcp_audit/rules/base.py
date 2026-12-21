@@ -233,6 +233,18 @@ BUILTIN_RULE_CATALOG: tuple[RuleMetadata, ...] = (
         cwe="CWE-494",
     ),
     RuleMetadata(
+        rule_id="MCP-019",
+        title="Insecure OAuth 2.1 / HTTP Auth Configuration",
+        default_severity=Severity.HIGH,
+        category=RuleCategory.CAPABILITIES,
+        description=(
+            "Remote MCP server or client config uses a non-HTTPS OAuth metadata, issuer, "
+            "authorization, or token endpoint on a non-loopback host, or embeds sensitive "
+            "auth parameters (access_token, api_key, client_secret, token) in URL query strings."
+        ),
+        cwe="CWE-598",
+    ),
+    RuleMetadata(
         rule_id="MCP-020",
         title="Server Crash Under Fuzzing",
         default_severity=Severity.HIGH,

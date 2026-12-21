@@ -21,7 +21,11 @@ from mcp_audit.rules.poisoning import (
     ServerDirectiveOverrideRule,
     ToolPoisoningRule,
 )
-from mcp_audit.rules.protocol_rules import CapabilityAnnotationRule, UnsafeResourceRule
+from mcp_audit.rules.protocol_rules import (
+    CapabilityAnnotationRule,
+    OAuthAuthHygieneRule,
+    UnsafeResourceRule,
+)
 from mcp_audit.rules.schema_rules import PermissiveSchemaRule, SensitiveSchemaRule
 from mcp_audit.rules.secrets import MetadataSecretRule, scan_text_for_secret_findings
 from mcp_audit.rules.unicode_rules import HiddenUnicodeRule
@@ -41,6 +45,7 @@ def build_default_registry() -> RuleRegistry:
             MetadataSecretRule(),
             CapabilityAnnotationRule(),
             UnsafeResourceRule(),
+            OAuthAuthHygieneRule(),
         ]
     )
 
@@ -53,6 +58,7 @@ __all__ = [
     "DataExfiltrationRule",
     "HiddenUnicodeRule",
     "MetadataSecretRule",
+    "OAuthAuthHygieneRule",
     "PermissiveSchemaRule",
     "Rule",
     "RuleMetadata",
