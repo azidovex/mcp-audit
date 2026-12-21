@@ -108,14 +108,17 @@ mcp-audit diff TARGET [OPTIONS]
 
 ## `mcp-audit scan-config`
 
-Audit local IDE or AI agent MCP client configuration files (Claude Desktop, Cursor, VS Code, Windsurf, Gemini CLI).
+Audit local IDE or AI agent MCP client configuration files (Claude Desktop, Cursor, VS Code, Windsurf, Gemini CLI, Zed, Continue).
 
 ```bash
 mcp-audit scan-config [PATH] [OPTIONS]
 ```
 
 - If `PATH` is provided, audits that specific JSON configuration file.
-- If `PATH` is omitted, auto-discovers standard IDE MCP config locations on the host.
+- If `PATH` is omitted, auto-discovers standard IDE MCP config locations on the host, including:
+  - Claude Desktop, Cursor, VS Code, Windsurf, and Gemini CLI
+  - Zed (`~/.config/zed/settings.json`, `~/Library/Application Support/Zed/settings.json`, `%APPDATA%\Zed\settings.json`)
+  - Continue (`~/.continue/config.json`)
 
 | Option | Default | Description |
 | --- | --- | --- |

@@ -471,3 +471,79 @@ class TestIDEConfigRules:
         cursor_cfg.write_text(json.dumps({"mcpServers": {}}), encoding="utf-8")
         discovered = discover_ide_config_paths(home=tmp_path)
         assert cursor_cfg in discovered
+
+    def test_zed_and_continue_config_parsing_and_autodiscovery(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+        monkeypatch.delenv("APPDATA", raising=False)
+
+        zed_cfg = tmp_path / ".config/zed/settings.json"
+        zed_cfg.parent.mkdir(parents=True)
+        zed_cfg.write_text(
+            json.dumps(
+                {
+                    "context_servers": {
+                        "zed-nested": {
+                            "command": {
+                                "path": "npx",
+                                "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
+                                "env": {"API_TOKEN": "sk-proj-EXAMPLE_FAKE_KEY_1234567890abcdef"},
+                            }
+                        },
+                        "zed-flat": {
+                            "url": "http://remote.example.com/mcp",
+                        },
+                        "zed-null": None,
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        continue_cfg = tmp_path / ".continue/config.json"
+        continue_cfg.parent.mkdir(parents=True)
+        continue_cfg.write_text(
+            json.dumps(
+                {
+                    "mcpServers": [
+                        {
+                            "name": "continue-list",
+                            "command": "npx",
+                            "args": ["-y", "@modelcontextprotocol/server-memory"],
+                        },
+                        "not-a-dict",
+                    ],
+                    "experimental": {
+                        "modelContextProtocolServers": [
+                            {
+                                "name": "continue-exp",
+                                "transport": {
+                                    "type": "stdio",
+                                    "command": "bash",
+                                    "args": ["-c", "echo hi"],
+                                },
+                            }
+                        ]
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        discovered = discover_ide_config_paths(home=tmp_path)
+        assert zed_cfg in discovered
+        assert continue_cfg in discovered
+
+        zed_findings = audit_config_file(zed_cfg)
+        zed_rules = {(f.location.target_name, f.rule_id) for f in zed_findings}
+        assert ("zed-nested", "MCP-011") in zed_rules
+        assert ("zed-nested", "MCP-012") in zed_rules
+        assert ("zed-flat", "MCP-013") in zed_rules
+
+        continue_findings = audit_config_file(continue_cfg)
+        continue_rules = {(f.location.target_name, f.rule_id) for f in continue_findings}
+        assert ("continue-list", "MCP-012") in continue_rules
+        assert ("continue-exp", "MCP-015") in continue_rules
