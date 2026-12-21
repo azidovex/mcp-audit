@@ -30,7 +30,7 @@ from mcp_audit.models import (
     TransportType,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 __all__ = [
     "DiffChange",

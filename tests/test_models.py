@@ -42,7 +42,7 @@ class TestEnumsAndExports:
     """Tests for enums, severity ordering, exit codes, and package exports."""
 
     def test_public_exports_match_all(self) -> None:
-        assert mcp_audit.__version__ == "0.2.0"
+        assert mcp_audit.__version__ == "0.2.1"
         for name in mcp_audit.__all__:
             assert hasattr(mcp_audit, name)
 

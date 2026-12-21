@@ -307,7 +307,7 @@ class Lockfile(BaseModel):
 
     schema_version: str = Field(default="1.0")
     generated_at: datetime = Field(default_factory=_utc_now)
-    mcp_audit_version: str = Field(default="0.2.0")
+    mcp_audit_version: str = Field(default="0.2.1")
     target: str
     transport: TransportType
     server_info: ServerInfo = Field(default_factory=ServerInfo)
@@ -409,7 +409,7 @@ class ScanResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    mcp_audit_version: str = Field(default="0.2.0")
+    mcp_audit_version: str = Field(default="0.2.1")
     target: str
     transport: TransportType | None = None
     snapshot: ServerSnapshot | None = None

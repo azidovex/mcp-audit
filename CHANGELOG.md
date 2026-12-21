@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-21
+
+### Changed
+
+- Changed GitHub Action Marketplace display name in `action.yml` to `MCP Server Security Scanner & Fuzzer` for uniqueness.
+
 ## [0.2.0] - 2026-12-21
 
 ### Added
@@ -32,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rich terminal, JSON, and SARIF output formats with configurable exit codes for CI pipelines.
 - Sample vulnerable MCP client configuration (`examples/sample_config.json`) for local testing and demonstrations.
 
-[Unreleased]: https://github.com/azidovex/mcp-audit/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/azidovex/mcp-audit/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/azidovex/mcp-audit/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/azidovex/mcp-audit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/azidovex/mcp-audit/releases/tag/v0.1.0

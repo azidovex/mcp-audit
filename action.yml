@@ -1,4 +1,4 @@
-name: "mcp-audit Security Scanner"
+name: "MCP Server Security Scanner & Fuzzer"
 description: "Security scanner, schema-driven fuzzer, and rug-pull detector for Model Context Protocol (MCP) servers."
 author: "azidovex"
 
